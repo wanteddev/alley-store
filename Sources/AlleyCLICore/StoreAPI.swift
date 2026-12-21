@@ -71,6 +71,17 @@ public struct StoreAPI: Sendable {
         try await get(APIPath.feedback(ofApp: appID), as: [FeedbackDTO].self)
     }
 
+    /// 스토어 전체 다운로드 현황과 달별 추이 (ADR-0087). 관리자만 받는다.
+    public func downloadStats(months: Int) async throws -> DownloadStatsDTO {
+        try await perform(
+            authorized(
+                APIPath.adminDownloadStats,
+                query: [URLQueryItem(name: APIPath.monthsQueryItem, value: String(months))]
+            ),
+            as: DownloadStatsDTO.self
+        )
+    }
+
     // MARK: - 앱 상세 (이슈 #70)
 
     /// 앱 하나. 목록과 달리 받아간 횟수와 별점이 채워져 온다.
@@ -184,8 +195,14 @@ public struct StoreAPI: Sendable {
         return decoder
     }
 
-    private func authorized(_ path: String) -> URLRequest {
-        var request = URLRequest(url: config.serverURL.appendingPathComponent(path))
+    private func authorized(_ path: String, query: [URLQueryItem] = []) -> URLRequest {
+        var url = config.serverURL.appendingPathComponent(path)
+        // 경로에 `?` 를 붙여 넘기면 appendingPathComponent 가 그것까지 경로로 인코딩한다.
+        if !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.queryItems = query
+            url = components.url ?? url
+        }
+        var request = URLRequest(url: url)
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
         return request
     }

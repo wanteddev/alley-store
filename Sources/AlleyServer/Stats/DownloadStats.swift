@@ -142,6 +142,87 @@ enum DownloadStats {
         var activePeople: Int
     }
 
+    /// 달별 추이 (ADR-0087).
+    struct Monthly: Sendable {
+        /// 오래된 달부터, 빈 달도 0 으로 채운다. `2026-12` 꼴.
+        var labels: [String]
+        var store: [String: DownloadStatsDTO.Month]
+        var apps: [UUID: [String: DownloadStatsDTO.Month]]
+
+        func storeMonths() -> [DownloadStatsDTO.Month] {
+            labels.map { store[$0] ?? DownloadStatsDTO.Month(month: $0) }
+        }
+
+        func months(ofApp id: UUID) -> [DownloadStatsDTO.Month] {
+            let rows = apps[id] ?? [:]
+            return labels.map { rows[$0] ?? DownloadStatsDTO.Month(month: $0) }
+        }
+    }
+
+    /// 이번 달까지 `count` 달을 달마다 센다. 달은 `timeZone` 으로 끊는다.
+    ///
+    /// 받아간 사람은 달마다, 앱마다 따로 센다. 앱별 사람 수를 더해 스토어 전체를 만들면
+    /// 앱 둘을 받은 사람이 두 번 잡히므로 `GROUPING SETS` 로 스토어 전체를 따로 낸다.
+    static func monthly(
+        count: Int,
+        now: Date = Date(),
+        timeZone: TimeZone,
+        on database: any Database
+    ) async throws -> Monthly {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let thisMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: now)) ?? now
+        let starts = (0..<count).reversed().compactMap {
+            calendar.date(byAdding: .month, value: -$0, to: thisMonth)
+        }
+        let labels = starts.map { start in
+            let parts = calendar.dateComponents([.year, .month], from: start)
+            return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
+        }
+        var result = Monthly(labels: labels, store: [:], apps: [:])
+        guard let since = starts.first, let sql = database as? any SQLDatabase else { return result }
+
+        let rows = try await sql.raw(
+            """
+            SELECT
+                s.app_id AS app_id,
+                GROUPING(s.app_id) AS is_total,
+                s.month AS month,
+                COUNT(s.id) FILTER (WHERE s.kind = 'install') AS installs,
+                COUNT(s.id) FILTER (WHERE s.kind = 'update') AS updates,
+                COUNT(DISTINCT s.user_id) AS people
+              FROM (
+                SELECT d.id, d.kind, d.user_id, v.app_id,
+                       to_char(d.created_at AT TIME ZONE \(bind: timeZone.identifier), 'YYYY-MM') AS month
+                  FROM downloads d
+                  JOIN versions v ON v.id = d.version_id
+                 WHERE d.created_at >= \(bind: since)
+              ) s
+             GROUP BY GROUPING SETS ((s.app_id, s.month), (s.month))
+            """
+        ).all()
+
+        for row in rows {
+            guard let label = try? row.decode(column: "month", as: String.self) else { continue }
+            let counts = decode(row)
+            let month = DownloadStatsDTO.Month(
+                month: label,
+                installs: counts.installs,
+                updates: counts.updates,
+                people: (try? row.decode(column: "people", as: Int.self)) ?? 0
+            )
+            // 스토어 전체 줄은 app_id 가 NULL 인 것으로 가르지 않고 GROUPING() 으로 가른다.
+            // NULL 로 가르면 다른 까닭으로 못 읽은 앱 줄이 스토어 전체를 조용히 덮어쓴다.
+            let isTotal = ((try? row.decode(column: "is_total", as: Int.self)) ?? 0) == 1
+            if isTotal {
+                result.store[label] = month
+            } else if let appID = try? row.decode(column: "app_id", as: UUID.self) {
+                result.apps[appID, default: [:]][label] = month
+            }
+        }
+        return result
+    }
+
     static func overview(on database: any Database) async throws -> StoreOverview {
         guard let sql = database as? any SQLDatabase else {
             return StoreOverview(rows: [], all: Counts(), recent: Counts(), activePeople: 0)

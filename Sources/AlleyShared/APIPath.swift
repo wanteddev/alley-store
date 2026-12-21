@@ -186,6 +186,9 @@ public enum APIPath {
     public static let adminWorkers = "\(adminRoot)/workers"
     public static let adminUsers = "\(adminRoot)/users"
     public static let adminSettings = "\(adminRoot)/settings"
+    /// 다운로드 현황과 달별 추이 (ADR-0087). `months` 로 몇 달을 볼지 정한다.
+    public static let adminDownloadStats = "\(adminRoot)/stats/downloads"
+    public static let monthsQueryItem = "months"
 
     /// 운영 파이프라인이 쓰는 경로. 운영 토큰으로 인증한다 (ADR-0043).
     public static let operatorRoot = "\(apiRoot)/ops"

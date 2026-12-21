@@ -21,6 +21,58 @@ public struct AdminController: RouteCollection, Sendable {
         admin.get("workers", use: listWorkers)
         admin.post("workers", use: registerWorker)
         admin.delete("workers", ":workerID", use: revokeWorker)
+        admin.get("stats", "downloads", use: downloadStats)
+    }
+
+    // MARK: - 다운로드 현황
+
+    /// 관리자 통계 화면과 같은 숫자에 달별 추이를 더한 것 (ADR-0087).
+    ///
+    /// 화면은 사람이 보고, 이것은 MCP 로 에이전트가 읽는다. 스토어가 조용해졌을 때 "언제부터,
+    /// 어느 앱에서" 를 물으려면 누적과 최근 30일만으로는 모자란다.
+    @Sendable
+    func downloadStats(request: Request) async throws -> DownloadStatsDTO {
+        _ = try request.requireAdmin()
+        let requested = try request.query.get(Int?.self, at: APIPath.monthsQueryItem)
+            ?? DownloadStatsDTO.defaultMonths
+        guard (1...DownloadStatsDTO.maximumMonths).contains(requested) else {
+            throw Abort(
+                .badRequest,
+                reason: "months 는 1 에서 \(DownloadStatsDTO.maximumMonths) 사이여야 합니다."
+            )
+        }
+
+        let timeZone = TimeZone.current
+        let overview = try await DownloadStats.overview(on: request.db)
+        let monthly = try await DownloadStats.monthly(
+            count: requested, timeZone: timeZone, on: request.db
+        )
+        let storeAppID = try await request.storeAppSettings().$app.id
+
+        func counts(_ value: DownloadStats.Counts) -> DownloadStatsDTO.Counts {
+            DownloadStatsDTO.Counts(installs: value.installs, updates: value.updates)
+        }
+
+        return DownloadStatsDTO(
+            recentDays: DownloadStats.recentDays,
+            timeZone: timeZone.identifier,
+            all: counts(overview.all),
+            recent: counts(overview.recent),
+            activePeople: overview.activePeople,
+            months: monthly.storeMonths(),
+            apps: overview.rows.map { row in
+                DownloadStatsDTO.AppRow(
+                    appID: row.appID,
+                    name: row.appName,
+                    // 확정 전 임시값은 내보내지 않는다 (ADR-0034).
+                    bundleID: AppRegistration.isProvisional(row.bundleID) ? nil : row.bundleID,
+                    isStoreApp: row.appID == storeAppID,
+                    all: counts(row.all),
+                    recent: counts(row.recent),
+                    months: monthly.months(ofApp: row.appID)
+                )
+            }
+        )
     }
 
     // MARK: - 스토어 설정
@@ -136,3 +188,4 @@ extension CreatedWorker: Content {}
 extension StoreSettingsDTO: Content {}
 extension UpdateStoreSettingsRequest: Content {}
 extension UpdateUserRoleRequest: Content {}
+extension DownloadStatsDTO: Content {}

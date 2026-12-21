@@ -181,6 +181,126 @@ struct StatsPageTests {
     }
 }
 
+/// 관리자용 다운로드 현황 API (ADR-0087). MCP `download_stats` 가 읽는다.
+@Suite("다운로드 현황 API")
+struct DownloadStatsAPITests {
+    private func label(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let parts = calendar.dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
+    }
+
+    /// 지난달 안의 어느 날. 이번 달 1일에서 열흘 앞이면 언제 돌려도 지난달이다.
+    private func lastMonth() -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let first = calendar.date(from: calendar.dateComponents([.year, .month], from: Date()))!
+        return first.addingTimeInterval(-10 * 24 * 60 * 60)
+    }
+
+    @Test("관리자가 아니면 사람 토큰으로도 볼 수 없다")
+    func requiresAdmin() async throws {
+        try await withMigratedApp { app in
+            let (developer, _) = try await app.makeUser(email: "dev@example.com", role: .developer)
+            let token = try await app.makeUserToken(for: developer)
+            try await app.testing().test(
+                .GET, APIPath.adminDownloadStats, headers: .bearer(token)
+            ) { #expect($0.status == .forbidden) }
+        }
+    }
+
+    @Test("관리자는 사람 토큰으로 달별 추이까지 받는다")
+    func returnsMonthlyTrend() async throws {
+        try await withMigratedApp { app in
+            let setup = try await seedDownloads(on: app, people: 2, times: 2)
+            // 지난달에 한 사람이 받은 줄. 그 달에만 잡혀야 한다.
+            let old = Download(
+                userID: try setup.owner.requireID(), versionID: setup.versionID, kind: .install
+            )
+            try await old.save(on: app.db)
+            old.createdAt = lastMonth()
+            try await old.save(on: app.db)
+
+            let (admin, _) = try await app.makeUser(email: "admin@example.com", role: .admin)
+            let token = try await app.makeUserToken(for: admin)
+
+            try await app.testing().test(
+                .GET, "\(APIPath.adminDownloadStats)?months=3", headers: .bearer(token)
+            ) { response in
+                #expect(response.status == .ok)
+                let stats = try response.content.decode(DownloadStatsDTO.self)
+                #expect(stats.timeZone == TimeZone.current.identifier)
+                #expect(stats.all == .init(installs: 3, updates: 2))
+                #expect(stats.activePeople == 3)
+
+                // 빈 달도 0 으로 채워 세 달이 온다. 오래된 달부터다.
+                #expect(stats.months.count == 3)
+                let now = stats.months.last
+                #expect(now?.month == label(Date()))
+                #expect(now?.installs == 2)
+                #expect(now?.updates == 2)
+                #expect(now?.people == 2)
+                let previous = stats.months[1]
+                #expect(previous.month == label(lastMonth()))
+                #expect(previous.installs == 1)
+                #expect(previous.people == 1)
+                #expect(stats.months[0].installs == 0)
+
+                let row = try #require(stats.apps.first { $0.appID == setup.appID })
+                #expect(row.isStoreApp == false)
+                #expect(row.months.map(\.installs) == [0, 1, 2])
+            }
+        }
+    }
+
+    @Test("앱 둘을 받은 사람은 그 달 스토어 전체에서 한 번만 센다")
+    func countsPeopleOncePerMonth() async throws {
+        try await withMigratedApp { app in
+            let setup = try await seedDownloads(on: app, people: 1, times: 1)
+            let other = try await app.seedApp(bundleID: "com.example.other", name: "다른 앱", owner: setup.owner)
+            let version = try await app.seedVersion(
+                appID: try other.requireID(), short: "1.0.0", build: 1, state: .released, by: setup.owner
+            )
+            let someone = try #require(
+                try await User.query(on: app.db).filter(\.$email == "user0@example.com").first()
+            )
+            try await Download.record(userID: try someone.requireID(), version: version, on: app.db)
+
+            let monthly = try await DownloadStats.monthly(count: 1, timeZone: .current, on: app.db)
+            #expect(monthly.storeMonths().first?.people == 1)
+            #expect(monthly.storeMonths().first?.installs == 2)
+        }
+    }
+
+    /// 관리자 경로 가운데 이것 하나만 열었다. 관리자의 토큰이어도 설정·역할은 막힌다.
+    @Test("다른 관리자 경로는 사람 토큰으로 열리지 않는다")
+    func otherAdminPathsStayClosed() async throws {
+        try await withMigratedApp { app in
+            let (admin, _) = try await app.makeUser(email: "admin@example.com", role: .admin)
+            let token = try await app.makeUserToken(for: admin)
+            for path in [APIPath.adminSettings, APIPath.adminUsers, APIPath.adminWorkers] {
+                try await app.testing().test(.GET, path, headers: .bearer(token)) {
+                    #expect($0.status != .ok, "\(path) 가 열려 있습니다")
+                }
+            }
+        }
+    }
+
+    @Test("볼 달 수가 범위를 벗어나면 400")
+    func rejectsOutOfRangeMonths() async throws {
+        try await withMigratedApp { app in
+            let (admin, _) = try await app.makeUser(email: "admin@example.com", role: .admin)
+            let token = try await app.makeUserToken(for: admin)
+            for months in [0, DownloadStatsDTO.maximumMonths + 1] {
+                try await app.testing().test(
+                    .GET, "\(APIPath.adminDownloadStats)?months=\(months)", headers: .bearer(token)
+                ) { #expect($0.status == .badRequest) }
+            }
+        }
+    }
+}
+
 @Suite("신규 설치와 업데이트 가르기")
 struct DownloadKindTests {
     @Test("같은 사람이 같은 앱을 다시 받으면 업데이트다")

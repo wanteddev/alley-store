@@ -50,6 +50,10 @@ enum UserTokenScope {
         Rule(method: .GET, pattern: ["api", "v1", "apps", "*", "video"]),
         Rule(method: .PUT, pattern: ["api", "v1", "apps", "*", "video"]),
         Rule(method: .DELETE, pattern: ["api", "v1", "apps", "*", "video"]),
+
+        // 다운로드 현황 (ADR-0087). 읽기만 하고, 관리자가 아니면 컨트롤러가 403 으로 막는다.
+        // 관리자 경로 중 이것 하나만 연다. 설정·역할·워커는 열지 않는다.
+        Rule(method: .GET, pattern: ["api", "v1", "admin", "stats", "downloads"]),
     ]
 
     /// 이 메서드와 경로가 열려 있나.

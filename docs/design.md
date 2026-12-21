@@ -698,7 +698,7 @@ GET   /api/v1/admin/portal/certificates      # 인증서 만료 현황 (ASC API)
 까지 적어주는데(ADR-0023), 그것을 읽고 파일을 고치고 다시 올리는 것은 사람이 합니다.
 에이전트는 그 셋을 이어서 합니다.
 
-내주는 도구는 열넷입니다.
+내주는 도구는 열다섯입니다.
 
 | 도구 | 하는 일 |
 | --- | --- |
@@ -708,6 +708,7 @@ GET   /api/v1/admin/portal/certificates      # 인증서 만료 현황 (ASC API)
 | `list_versions` · `release_version` | 올린 것 중에 무엇을 내보낼지. 출시는 `ready` 에서만. 출시 소식은 사람이 고른 경우에만 (`announce`, ADR-0075) |
 | `sparkle_feed` | `SUPublicEDKey` 와 지금 쓸 수 있는 상태인지 (ADR-0057). 피드 주소는 서버도 모른다 |
 | `app_feedback` | 그 앱에 들어온 별점과 피드백 |
+| `download_stats` | 스토어 전체 다운로드 현황과 달별 추이. **관리자만** 받는다 ([ADR-0087](adr/0087-mcp-reads-store-download-stats-for-admins.md)) |
 | `app_details` · `update_app` | 앱 상세의 이름, 소개, 설명, 분류, 태그. 넣은 항목만 바뀌고 빈 값은 그대로 둔다 ([ADR-0077](adr/0077-mcp-edits-app-details-and-screenshots.md)) |
 | `add_screenshots` · `remove_screenshot` · `save_screenshots` | 스크린샷을 올리고, 지우고, 내려받는다. 콘솔과 같은 규칙(5장, 5MB, PNG·JPEG)을 지난다 |
 | `set_video` · `remove_video` | 동영상을 올리거나 갈아끼우고, 지운다. 콘솔과 같은 규칙(하나, 60초, 50MB, MP4·MOV)을 지난다 ([ADR-0079](adr/0079-app-video-goes-through-a-presigned-redirect.md)) |
@@ -719,7 +720,8 @@ GET   /api/v1/admin/portal/certificates      # 인증서 만료 현황 (ASC API)
 
 **운영 기능은 넣지 않습니다.** 워커 조작, 워커 릴리스 올리기, 스토어 앱 조립은
 스토어 전체를 흔드는 일이라 잘못 부르면 서명 파이프라인이 멈춥니다. 필요해지면 별도
-서버로 만들고 자격증명도 나눕니다.
+서버로 만들고 자격증명도 나눕니다. 관리자 경로 가운데 사람 토큰에 열린 것은 다운로드
+현황 읽기 하나뿐입니다 (ADR-0087).
 
 **실패는 오류가 아니라 결과로 갑니다.** 서명이 실패했다거나 앱 이름을 잘못 적었다는
 것은 모델이 읽고 다음 수를 정해야 하는 사실입니다. 전송 오류로 던지면 그 말이 모델에
