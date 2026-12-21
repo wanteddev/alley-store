@@ -144,18 +144,12 @@ struct CatalogView: View {
                 }
             }
         }
-        // 목록을 읽고, 스토어 앱 자신의 새 버전이 있으면 그 자리에서 갈아끼운다.
+        // 목록을 읽는 주기와 자동 업데이트, 백그라운드 확인 등록은 앱이 맡는다
+        // (`StoreModel.start`). 창을 닫아도 멈추지 않아야 한다.
         //
-        // 읽기만 하면 자기 업데이트는 아래 주기의 첫 차례, 즉 30분 뒤에야 적용된다.
-        // 그 사이 사람은 배너만 보고, 창을 닫으면 그 차례마저 오지 않는다. 자기
-        // 업데이트는 묻지 않는다는 것이 원래 뜻이다 (`watchForUpdates`).
-        .task { await model.checkForUpdatesNow() }
-        // 창을 열어둔 채로 두는 사람이 있다. 목록이 어제 것으로 굳어 있으면
-        // 업데이트가 있어도 모른다.
-        .task { await model.watchForUpdates() }
-        // 로그인한 뒤에 등록한다. 로그인 전에 등록하면 확인할 토큰이 없어 헛돈다. 처음이면
-        // 여기서 알림 권한을 묻는다 (이슈 #74).
-        .task { await BackgroundUpdateCheck.sync() }
+        // 이 화면에 보인 앱은 본 것으로 기억한다. 창에서 본 앱을 새 앱으로 알리지 않는다
+        // (ADR-0088). 창 없이 읽은 목록은 기억하지 않는다. 사람이 본 것이 아니다.
+        .onAppear(perform: model.markCatalogSeen)
         .onChange(of: checksInBackground) {
             Task { await BackgroundUpdateCheck.sync() }
         }
@@ -181,6 +175,7 @@ struct CatalogView: View {
             .animation(.spring(duration: 0.35), value: model.connectionNotice)
         }
         .onChange(of: model.apps) { _, _ in
+            model.markCatalogSeen()
             openLinkedApp()
             // 목록이 있는데 오른쪽이 비어 있으면 화면이 절반만 채워진 것처럼 보인다.
             // 사용자가 고르기 전에도 볼 것이 있게 첫 앱을 미리 편다.

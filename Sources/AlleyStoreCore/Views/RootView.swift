@@ -22,7 +22,10 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 480)
-        .task { await model.restore() }
+        // 붙고 로그인을 되살리는 일은 앱이 뜰 때 한다 (`StoreModel.start`). 창마다 하면
+        // 창을 열 때마다 다시 붙는다. 창이 떠 있는지만 알린다.
+        .onAppear(perform: model.windowDidOpen)
+        .onDisappear(perform: model.windowDidClose)
         .alert(
             "문제가 생겼습니다",
             isPresented: .init(

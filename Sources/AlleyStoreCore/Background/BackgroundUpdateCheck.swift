@@ -51,8 +51,8 @@ public enum BackgroundUpdateCheck {
             log.notice("백그라운드 확인이 꺼져 있어 건너뜁니다")
             return
         }
-        // 스토어 앱이 떠 있으면 그쪽이 30분마다 확인하고 화면에 보여준다. 같은 것을 알림으로
-        // 또 띄울 이유가 없다.
+        // 스토어 앱이 떠 있으면 그쪽이 30분마다 확인하고, 창이 없으면 같은 알림을 그쪽이
+        // 띄운다 (`StoreModel.noticeIfUnattended`). 여기서 또 할 이유가 없다.
         if isStoreAppRunning() {
             log.notice("스토어 앱이 실행 중이라 건너뜁니다")
             return
@@ -142,7 +142,10 @@ public enum BackgroundUpdateCheck {
         return .renewed(renewed.token)
     }
 
-    private static func noticeUpdates(
+    // 아래 셋은 창 없이 떠 있는 스토어 앱도 부른다 (`StoreModel.noticeIfUnattended`).
+    // 같은 기억을 쓰므로 어느 쪽이 알렸든 다시 알리지 않는다.
+
+    static func noticeUpdates(
         in apps: [AppDTO],
         installed: [String: InstalledApp],
         isSelf: (AppDTO) -> Bool
@@ -165,7 +168,7 @@ public enum BackgroundUpdateCheck {
         }
     }
 
-    private static func noticeNewApps(
+    static func noticeNewApps(
         in apps: [AppDTO],
         installed: [String: InstalledApp],
         isSelf: (AppDTO) -> Bool
@@ -191,7 +194,7 @@ public enum BackgroundUpdateCheck {
         }
     }
 
-    private static func noticeSignedOut(token: String) async {
+    static func noticeSignedOut(token: String) async {
         guard SignedOutNotice.shouldNotify(token: token, notified: UpdatePreferences.notifiedSignedOut()) else {
             return
         }

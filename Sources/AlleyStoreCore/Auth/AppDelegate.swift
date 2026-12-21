@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         category: "app-link"
     )
 
+    /// 앱 전체가 보는 상태. 창보다 오래 산다 (`AlleyStoreApp`).
+    let model = StoreModel()
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         installURLHandler()
         // 업데이트 알림을 눌러 앱이 켜졌으면 그 응답이 실행 직후에 온다. 그 전에 받을
@@ -33,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installURLHandler()
         BackgroundUpdateCheck.clearDeliveredNotice()
+        model.start()
     }
 
     private func installURLHandler() {
@@ -103,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// 백그라운드 확인이 띄운 알림을 받는다 (이슈 #74, ADR-0088).
 ///
 /// 누르면 앱이 켜지고, 켜질 때 하던 확인과 업데이트가 그대로 돈다
-/// (`CatalogView` 의 `checkForUpdatesNow`). 로그인이 풀렸으면 로그인 화면이 보인다. 여기서는
+/// (`StoreModel.start`). 로그인이 풀렸으면 로그인 화면이 보인다. 여기서는
 /// 창이 보이게만 한다. 앱이 떠 있는데 창을 닫아둔 채 알림을 누르면 아무것도 보이지 않는다.
 ///
 /// 새 앱 하나를 알린 것이면 그 앱 화면을 연다. 공유 링크와 같은 길로 넘긴다

@@ -264,6 +264,7 @@ final class StoreModel {
 
             phase = .ready(meta, exchanged.user)
             await refresh()
+            await didBecomeReady()
         } catch WebSignIn.SignInError.cancelled {
             // 사용자가 창을 닫은 것뿐이다. 오류로 띄우지 않는다.
         } catch {
@@ -298,6 +299,7 @@ final class StoreModel {
             let user = try await client.currentUser()
             phase = .ready(meta, user)
             await refresh()
+            await didBecomeReady()
         } catch StoreClient.ClientError.unauthorized {
             // 만료된 토큰은 지운다. 남겨두면 요청마다 401 을 받는다.
             credentials.setToken(nil, for: client.server)
@@ -371,8 +373,11 @@ final class StoreModel {
                 .map { Self.resolvingIcon($0, against: client.server) }
                 .sorted { $0.name < $1.name }
             installed = scanned
-            // 창에서 본 앱은 백그라운드 확인이 새 앱으로 알리지 않는다 (ADR-0088).
-            UpdatePreferences.markSeen(apps)
+            lastCheckedAt = .now
+            // 본 앱 기억이 아예 없으면 지금 목록을 기억해 둔다. 처음 받은 목록을 통째로 새 앱이라
+            // 하면 거짓말이다 (`NewAppsNotice.plan`). 이미 있으면 여기서 더하지 않는다. 창이 없을
+            // 때 읽은 목록은 사람이 본 것이 아니다 (`markCatalogSeen`).
+            if seenApps == nil { markSeen(apps) }
             markConnectionRestored()
         } catch StoreClient.ClientError.unauthorized {
             signOut()
@@ -565,8 +570,12 @@ final class StoreModel {
     let runningSelf: InstalledApp? = SelfUpdate.currentBundle()
         .flatMap(InstalledApps.read(bundle:))
 
-    /// 창이 열려 있는 동안 주기적으로 목록을 다시 읽고, 자기 새 버전이 있으면 스스로
+    /// 앱이 떠 있는 동안 주기적으로 목록을 다시 읽고, 자기 새 버전이 있으면 스스로
     /// 갈아끼운다.
+    ///
+    /// **창이 아니라 앱에 묶는다.** 예전에는 목록 화면의 `.task` 였어서 창을 닫으면 멈췄다.
+    /// 그런데 창을 닫아도 앱은 떠 있고, 떠 있는 동안 백그라운드 확인은 건너뛴다 (ADR-0080).
+    /// 그래서 창을 닫아 둔 맥은 아무 확인도 하지 않았다. 메뉴 막대에만 떠 있을 때도 같다.
     ///
     /// **묻지 않고 업데이트한다** (ADR-0073). 스토어 앱 자신은 늘 그렇게 한다. 스토어 앱이
     /// 낡으면 다른 앱을 받는 길 자체가 낡고, 배너를 띄워둬도 "나중에" 가 쌓인다. 다른 앱은
@@ -576,12 +585,116 @@ final class StoreModel {
     /// **다른 앱을 먼저 받고 스토어 앱을 나중에 갈아끼운다.** 스토어 앱은 갈아끼우면서
     /// 종료하므로 먼저 하면 그 차례의 앱 업데이트가 사라진다. 사람이 받는 중이면 둘 다
     /// 건드리지 않고 다음 차례로 미룬다.
+    ///
+    /// 붙지 못한 채(`connecting`)면 다시 붙어 본다. 로그인할 때 앱이 켜지면 네트워크가 붙기
+    /// 전일 수 있는데, 그대로 두면 창을 열어 "다시 시도" 를 누를 때까지 아무것도 못 한다.
     func watchForUpdates() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: Self.refreshInterval)
             guard !Task.isCancelled else { return }
-            await refresh()
-            await applyAutomaticUpdates()
+            let token = client?.token
+            if phase == .connecting {
+                await restore()
+            } else {
+                await checkForUpdatesNow()
+            }
+            await noticeIfUnattended(previousToken: token)
+        }
+    }
+
+    // MARK: - 앱 수준의 시작
+
+    private var lifecycle: Task<Void, Never>?
+
+    /// 앱이 뜰 때 한 번 부른다 (`AppDelegate`). 붙고, 로그인돼 있으면 목록을 읽고, 주기를 건다.
+    ///
+    /// 창의 `.task` 에 두지 않는다. 창을 닫으면 멈추고, 다시 열면 또 붙는다. 창 없이 떠
+    /// 있는 동안에도 이 일은 해야 한다. 여러 번 불러도 한 번만 한다.
+    func start() {
+        guard lifecycle == nil else { return }
+        lifecycle = Task {
+            let token = credentialsToken()
+            await restore()
+            await noticeIfUnattended(previousToken: token)
+            await watchForUpdates()
+        }
+    }
+
+    /// 저장된 토큰. 시작하자마자 401 을 받으면 지워지므로 그 전에 읽어 둔다.
+    private func credentialsToken() -> String? {
+        builtInServer.flatMap { credentials.token(for: $0) }
+    }
+
+    /// 로그인 상태가 됐을 때. 앱을 켰을 때와 로그인했을 때 한 번씩 온다.
+    ///
+    /// 목록만 읽으면 자기 업데이트는 주기의 첫 차례, 즉 30분 뒤에야 적용된다. 예전에는 목록
+    /// 화면이 뜰 때 하던 일이다. 백그라운드 확인은 로그인한 뒤에 등록한다. 로그인 전에
+    /// 등록하면 확인할 토큰이 없어 헛돈다. 처음이면 여기서 알림 권한을 묻는다 (이슈 #74).
+    private func didBecomeReady() async {
+        guard case .ready = phase else { return }
+        await applyAutomaticUpdates()
+        await BackgroundUpdateCheck.sync()
+    }
+
+    // MARK: - 창
+
+    /// 지금 떠 있는 스토어 창 수. 메뉴 막대 패널은 세지 않는다.
+    private var openWindows = 0
+
+    /// 스토어 창이 하나라도 떠 있는가. 창이 없으면 사람이 목록을 보고 있지 않다.
+    var isWindowOpen: Bool { openWindows > 0 }
+
+    /// 창이 떴다 (`RootView`).
+    ///
+    /// 떠 있던 알림을 걷는다. 창을 열었으면 목록과 로그인 화면이 그 알림이 하려던 말을 한다.
+    func windowDidOpen() {
+        openWindows += 1
+        BackgroundUpdateCheck.clearDeliveredNotice()
+    }
+
+    func windowDidClose() {
+        openWindows = max(0, openWindows - 1)
+    }
+
+    // MARK: - 창이 없을 때의 알림
+
+    /// 이 사람이 이미 아는 앱 (`UpdatePreferences.seenApps`). 화면이 따라 그리도록 들고 있다.
+    private(set) var seenApps: Set<String>? = UpdatePreferences.seenApps()
+
+    /// 마지막으로 목록을 읽은 때.
+    private(set) var lastCheckedAt: Date?
+
+    private func markSeen(_ apps: [AppDTO]) {
+        UpdatePreferences.markSeen(apps)
+        seenApps = UpdatePreferences.seenApps()
+    }
+
+    /// 목록 화면이 지금 목록을 보여줬다. 창에서 본 앱은 새 앱으로 알리지 않는다 (ADR-0088).
+    func markCatalogSeen() {
+        markSeen(apps)
+    }
+
+    /// 창 없이 떠 있는 동안 확인한 것을 알림으로 알린다.
+    ///
+    /// 앱이 떠 있으면 백그라운드 확인은 건너뛴다 (ADR-0080). 그 자리를 이 앱이 맡지 않으면
+    /// 창을 닫아 둔 채 떠 있는 맥은 아무 알림도 받지 못한다. **같은 판단과 같은 기억을
+    /// 쓴다** (`UpdateNotice`, `NewAppsNotice`, `SignedOutNotice`). 어느 프로세스가 알렸든 같은
+    /// 것을 두 번 알리지 않는다. 창이 떠 있으면 화면이 말하므로 알리지 않는다.
+    private func noticeIfUnattended(previousToken: String?) async {
+        guard !isWindowOpen, UpdatePreferences.checksInBackground() else { return }
+        switch phase {
+        case .ready:
+            let selfIDs = Set(apps.filter(isSelf).map(\.id))
+            let isSelf: @Sendable (AppDTO) -> Bool = { selfIDs.contains($0.id) }
+            await BackgroundUpdateCheck.noticeUpdates(in: apps, installed: installed, isSelf: isSelf)
+            await BackgroundUpdateCheck.noticeNewApps(in: apps, installed: installed, isSelf: isSelf)
+            seenApps = UpdatePreferences.seenApps()
+        case .signedOut:
+            // 이번 확인에서 401 을 받아 로그아웃됐다. 토큰이 없던 사람에게는 알리지 않는다.
+            guard let previousToken else { return }
+            await BackgroundUpdateCheck.noticeSignedOut(token: previousToken)
+        case .connecting:
+            break
         }
     }
 
@@ -633,8 +746,10 @@ final class StoreModel {
     ///
     /// **뒤에 있을 때는 띄우지 않는다.** 스토어 앱 창은 대개 다른 창 뒤에 있어서 얼럿이
     /// 떠도 보이지 않는다. 사람이 스토어 앱을 앞으로 가져올 때 다시 부른다 (`CatalogView`).
+    /// **창이 없어도 띄우지 않는다.** 얼럿은 목록 화면에 붙어 있다. 창 없이 채워 두면 아무도
+    /// 답하지 못하고, 그동안 스토어 앱 자신의 업데이트가 막힌다 (`applySelfUpdateIfIdle`).
     func presentRunningUpdatesIfActive() {
-        guard NSApplication.shared.isActive, runningUpdatePrompt.isEmpty,
+        guard NSApplication.shared.isActive, isWindowOpen, runningUpdatePrompt.isEmpty,
               !runningUpdatesWaiting.isEmpty
         else { return }
         // 기다리는 사이에 사람이 앱을 껐거나 직접 업데이트했을 수 있다.

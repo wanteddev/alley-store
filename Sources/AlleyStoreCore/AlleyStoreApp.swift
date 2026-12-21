@@ -9,7 +9,10 @@ import SwiftUI
 /// 앱 코드가 라이브러리에 있어야 테스트가 그대로 임포트할 수 있다.
 public struct AlleyStoreApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var model = StoreModel()
+
+    /// 상태는 앱 대리자가 든다. 창이 뜨기 전, 창이 없을 때도 목록을 읽고 업데이트해야
+    /// 하므로 창보다 오래 사는 자리에 둔다 (`StoreModel.start`).
+    private var model: StoreModel { appDelegate.model }
 
     public init() {}
 
