@@ -471,6 +471,8 @@ struct AppDetailView: View {
             .padding(24)
         }
         .task(id: app.id) { await model.loadFeedback(for: app) }
+        // 상세를 연 것을 센다 (ADR-0089).
+        .task(id: app.id) { ClientEvents.shared.record(.appViewed(app.id)) }
     }
 
     /// 피드백을 남길 수 있는 버전.

@@ -1,0 +1,88 @@
+import AlleyShared
+import Foundation
+import Testing
+
+@testable import AlleyStoreCore
+
+@Suite("기기 머리글")
+struct ClientIdentityTests {
+    private func defaults() -> UserDefaults {
+        let name = "alley-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    @Test("기기 ID 는 처음 만든 것을 계속 쓴다")
+    func keepsDeviceID() {
+        let store = defaults()
+        let first = ClientIdentity.deviceID(store)
+        #expect(ClientIdentity.deviceID(store) == first)
+        #expect(store.string(forKey: ClientIdentity.deviceKey) == first.uuidString)
+    }
+
+    @Test("깨진 값이면 새로 만든다")
+    func replacesBrokenID() {
+        let store = defaults()
+        store.set("not-a-uuid", forKey: ClientIdentity.deviceKey)
+        let created = ClientIdentity.deviceID(store)
+        #expect(store.string(forKey: ClientIdentity.deviceKey) == created.uuidString)
+    }
+
+    @Test("백그라운드 확인이면 background 로 싣는다")
+    func carriesMode() {
+        let store = defaults()
+        #expect(ClientIdentity.header(defaults: store, isBackground: true).mode == .background)
+        #expect(ClientIdentity.header(defaults: store, isBackground: false).mode == .foreground)
+    }
+
+    @Test("서버로 가는 요청에 서버가 읽을 수 있는 머리글이 붙는다")
+    func stampsRequests() throws {
+        var client = StoreClient(server: URL(string: "https://store.example.com")!)
+        client.identity = ClientIdentity.header(defaults: defaults(), isBackground: true)
+        let request = client.makeRequest(URL(string: "https://store.example.com/api/v1/apps")!)
+        let raw = try #require(request.value(forHTTPHeaderField: StoreClientHeader.name))
+        #expect(StoreClientHeader(parsing: raw) == client.identity)
+    }
+}
+
+@Suite("행동 이벤트 보내기")
+struct ClientEventsTests {
+    /// 보낸 묶음을 모은다.
+    private actor Sent {
+        var batches: [[ClientEventDTO]] = []
+        func add(_ batch: [ClientEventDTO]) { batches.append(batch) }
+    }
+
+    @Test("send(now:) 는 쌓인 것과 함께 보내고 끝날 때까지 기다린다")
+    func sendsNow() async {
+        let sent = Sent()
+        let events = ClientEvents(delay: .seconds(60)) { await sent.add($0) }
+        await events.send(now: .notificationShown(.updates), .notificationTapped(.updates))
+        #expect(await sent.batches == [[.notificationShown(.updates), .notificationTapped(.updates)]])
+    }
+
+    @Test("record 는 잠깐 모았다가 한 번에 보낸다")
+    func batchesRecords() async throws {
+        let sent = Sent()
+        let events = ClientEvents(delay: .milliseconds(100)) { await sent.add($0) }
+        let app = UUID()
+        events.record(.appViewed(app))
+        events.record(.signedIn)
+        try await Task.sleep(for: .milliseconds(600))
+        let batches = await sent.batches
+        #expect(batches.count == 1)
+        #expect(Set(batches.first?.map(\.kind) ?? []) == [.appViewed, .signedIn])
+    }
+
+    @Test("서버 상한을 넘으면 나눠 보낸다")
+    func splitsLargeBatches() async {
+        let sent = Sent()
+        let events = ClientEvents(delay: .seconds(60)) { await sent.add($0) }
+        for _ in 0..<(ClientEventsRequest.maximumEvents + 4) { events.record(.signedIn) }
+        // record 의 Task 가 쌓을 틈을 준다.
+        try? await Task.sleep(for: .milliseconds(200))
+        await events.send(now: .signedIn)
+        #expect(await sent.batches.map(\.count) == [ClientEventsRequest.maximumEvents, 5])
+    }
+}

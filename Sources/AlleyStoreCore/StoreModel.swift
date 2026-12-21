@@ -258,6 +258,7 @@ final class StoreModel {
             let exchanged = try await client.exchange(code: code, verifier: verifier)
             credentials.setToken(exchanged.token, for: client.server)
             self.client?.token = exchanged.token
+            ClientEvents.shared.record(.signedIn)
 
             phase = .ready(meta, exchanged.user)
             await refresh()

@@ -9,6 +9,8 @@ import Foundation
 struct StoreClient: Sendable {
     let server: URL
     var token: String?
+    /// 모든 요청에 싣는 기기 머리글 (ADR-0089).
+    var identity: StoreClientHeader = ClientIdentity.current
 
     enum ClientError: LocalizedError {
         /// 서버에 닿지 못했다. 원인이 `URLError` 면 그 코드를 함께 싣는다.
@@ -56,10 +58,23 @@ struct StoreClient: Sendable {
 
     /// 지금 토큰을 새 토큰으로 바꾼다 (ADR-0069).
     func renewSession() async throws -> TokenExchangeResponse {
-        var request = URLRequest(url: server.appendingPathComponent(APIPath.tokenRenewal))
+        var request = makeRequest(server.appendingPathComponent(APIPath.tokenRenewal))
         request.httpMethod = "POST"
         authorize(&request)
         return try await send(request, as: TokenExchangeResponse.self)
+    }
+
+    /// 행동 이벤트를 남긴다 (ADR-0089). 로그인하지 않았어도 보낸다.
+    func sendEvents(_ events: [ClientEventDTO]) async throws {
+        var request = makeRequest(server.appendingPathComponent(APIPath.clientEvents))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(ClientEventsRequest(events: events))
+        authorize(&request)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw ClientError.server(status: (response as? HTTPURLResponse)?.statusCode ?? 0, reason: nil)
+        }
     }
 
     // MARK: - 카탈로그
@@ -84,7 +99,7 @@ struct StoreClient: Sendable {
         guard Self.sameOrigin(url, server) else {
             throw ClientError.malformedResponse
         }
-        var request = URLRequest(url: url)
+        var request = makeRequest(url)
         authorize(&request)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw ClientError.malformedResponse }
@@ -104,7 +119,7 @@ struct StoreClient: Sendable {
         guard Self.sameOrigin(url, server) else {
             throw ClientError.malformedResponse
         }
-        var request = URLRequest(url: url)
+        var request = makeRequest(url)
         authorize(&request)
         let (_, response) = try await URLSession.shared.data(for: request, delegate: RedirectStopper())
         guard let http = response as? HTTPURLResponse else { throw ClientError.malformedResponse }
@@ -158,7 +173,7 @@ struct StoreClient: Sendable {
         as type: T.Type,
         authenticated: Bool = true
     ) async throws -> T {
-        var request = URLRequest(url: server.appendingPathComponent(path))
+        var request = makeRequest(server.appendingPathComponent(path))
         if authenticated { authorize(&request) }
         return try await send(request, as: type)
     }
@@ -169,12 +184,19 @@ struct StoreClient: Sendable {
         as type: T.Type,
         authenticated: Bool = true
     ) async throws -> T {
-        var request = URLRequest(url: server.appendingPathComponent(path))
+        var request = makeRequest(server.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         if authenticated { authorize(&request) }
         return try await send(request, as: type)
+    }
+
+    /// 서버로 가는 요청은 모두 여기서 만든다. 기기 머리글을 빠뜨리지 않으려는 것이다.
+    func makeRequest(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.setValue(identity.value, forHTTPHeaderField: StoreClientHeader.name)
+        return request
     }
 
     private func authorize(_ request: inout URLRequest) {
