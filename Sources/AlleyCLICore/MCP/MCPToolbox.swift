@@ -167,6 +167,23 @@ enum MCPToolbox {
             )
         ),
         MCPTool(
+            name: "download_stats",
+            description: """
+                스토어 전체 다운로드 현황. **관리자만 부를 수 있다.** 앱마다 누적·최근 30일 \
+                신규 설치(installs)와 업데이트(updates), 그리고 달별 추이(months)가 온다. \
+                "신규 설치"는 같은 사람이 그 앱을 처음 받은 것이고, 실제로 깔았는지는 서버가 \
+                모른다. 스토어 앱 자신(isStoreApp)은 스스로 업데이트하므로 업데이트 수를 \
+                다른 앱과 견주지 않는다. 이번 달은 아직 끝나지 않은 달이다. \
+                앱 하나의 누적 숫자만 필요하면 app_details 로 충분하다.
+                """,
+            inputSchema: MCPTool.schema(
+                optional: [
+                    "months": "이번 달까지 몇 달을 볼지. 비우면 6, 최대 24",
+                    "app": "앱 id 또는 번들 ID. 주면 그 앱만 남긴다",
+                ]
+            )
+        ),
+        MCPTool(
             name: "app_details",
             description: """
                 스토어 앱 상세에 보이는 정보. 이름, 한 줄 소개(summary), 설명, 분류, 태그, \
@@ -337,6 +354,17 @@ enum MCPToolbox {
             return try MCPToolResult.json(
                 Array(feedback.prefix(try limit(in: arguments)))
             )
+
+        case "download_stats":
+            let given = try integer(named: "months", in: arguments) ?? DownloadStatsDTO.defaultMonths
+            var stats = try await api.downloadStats(
+                months: max(1, min(given, DownloadStatsDTO.maximumMonths))
+            )
+            if let raw = arguments["app"]?.stringValue, !raw.isEmpty {
+                let app = try await resolveApp(arguments, api: api)
+                stats.apps = stats.apps.filter { $0.appID == app.id }
+            }
+            return try MCPToolResult.json(stats)
 
         case "app_details":
             let app = try await resolveApp(arguments, api: api)
@@ -510,7 +538,11 @@ enum MCPToolbox {
         guard let value = arguments[name], value != .null else { return nil }
         switch value {
         case .number(let number):
-            return Int(number)
+            // 범위를 벗어난 수(`1e300`)를 Int(_:) 로 바꾸면 프로세스가 죽는다.
+            guard let parsed = Int(exactly: number.rounded(.towardZero)) else {
+                throw ToolError.notANumber(name, String(number))
+            }
+            return parsed
         case .string(let text) where !text.isEmpty:
             guard let parsed = Int(text) else { throw ToolError.notANumber(name, text) }
             return parsed
