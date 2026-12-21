@@ -333,7 +333,8 @@ Alley의 `SessionAuthenticator`가 미들웨어입니다. 토큰을 확인하고
 
 "없으면 넣고 있으면 고친다"를 한 문장으로 하는 것. PostgreSQL 에서는
 `INSERT ... ON CONFLICT ... DO UPDATE` 로 씁니다. Alley 에서는 스토어 앱 기기 표
-(`store_clients`, `store_client_days`)가 요청마다 이것으로 갱신됩니다. 먼저 읽고 나서
+(`store_clients`, `store_client_days`)가 이것으로 갱신됩니다. 같은 기기가 같은 상태로
+오면 5분 안에는 다시 쓰지 않습니다. 먼저 읽고 나서
 쓰면 동시에 온 두 요청이 둘 다 "없다"고 보고 둘 다 넣으려다 하나가 실패합니다.
 
 ### Leaf

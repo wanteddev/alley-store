@@ -181,6 +181,68 @@ struct StoreClientTrackingTests {
         }
     }
 
+    /// 꾸민 머리글로 아무 주소나 불러 표를 불리는 길을 좁힌다.
+    @Test("API 밖의 경로와 404 는 남기지 않는다")
+    func ignoresNonAPIAndNotFound() async throws {
+        try await withMigratedApp { app in
+            let device = UUID()
+            try await app.testing().test(.GET, APIPath.health, headers: .store(device)) {
+                #expect($0.status == .ok)
+            }
+            try await app.testing().test(.GET, "\(APIPath.apiRoot)/nothing-here", headers: .store(device)) {
+                #expect($0.status == .notFound)
+            }
+            #expect(try await app.client(device) == nil)
+        }
+    }
+
+    @Test("기록을 못 써도 요청은 그대로 가고, 그 기기는 잠깐 다시 쓰지 않는다")
+    func writeFailureDoesNotBlock() async throws {
+        try await withMigratedApp { app in
+            let (_, token) = try await app.makeUser(email: "reader@example.com", role: .user)
+            // 일별 표를 없애 쓰기가 실패하게 만든다. 되돌리기는 IF EXISTS 로 지운다.
+            try await app.sql.raw("DROP TABLE store_client_days").run()
+            let device = UUID()
+            try await app.testing().test(.GET, APIPath.apps, headers: .store(device, token: token)) {
+                #expect($0.status == .ok)
+            }
+            // 상태가 바뀌어도 `failureBackoff` 동안은 건너뛴다.
+            let signedOut = StoreClientSighting(
+                client: StoreClientHeader(deviceID: device, build: "60", osVersion: "15.2", mode: .foreground),
+                userID: nil, auth: .signedOut
+            )
+            let day = StoreClientRecorder.dayLabel(Date(), timeZone: .current)
+            #expect(!(await app.storeClientSightings.shouldWrite(signedOut, day: day, now: Date())))
+            #expect(await app.storeClientSightings.shouldWrite(
+                signedOut, day: day, now: Date().addingTimeInterval(StoreClientRecorder.failureBackoff + 1)
+            ))
+        }
+    }
+
+    @Test("기억이 차면 통째로 비우지 않고, 새 기기만 기억하지 않는다")
+    func keepsMemoryWhenFull() async {
+        let sightings = StoreClientSightings(capacity: 2)
+        let now = Date()
+        func sighting(_ id: UUID) -> StoreClientSighting {
+            StoreClientSighting(
+                client: StoreClientHeader(deviceID: id, build: "60", osVersion: "15.2", mode: .foreground),
+                userID: nil, auth: .unknown
+            )
+        }
+        let (a, b, c) = (UUID(), UUID(), UUID())
+        #expect(await sightings.shouldWrite(sighting(a), day: "d", now: now))
+        #expect(await sightings.shouldWrite(sighting(b), day: "d", now: now))
+        // 새 기기는 쓰되 기억하지 않는다.
+        #expect(await sightings.shouldWrite(sighting(c), day: "d", now: now))
+        #expect(await sightings.count == 2)
+        // 정상 기기의 기억은 남는다.
+        #expect(!(await sightings.shouldWrite(sighting(a), day: "d", now: now.addingTimeInterval(1))))
+        // 기한이 지난 것은 비워 새 기기에 자리를 준다.
+        let later = now.addingTimeInterval(StoreClientRecorder.resolution + 1)
+        #expect(await sightings.shouldWrite(sighting(c), day: "d", now: later))
+        #expect(!(await sightings.shouldWrite(sighting(c), day: "d", now: later.addingTimeInterval(1))))
+    }
+
     @Test("같은 상태는 잠깐 사이에 다시 쓰지 않는다")
     func skipsRepeatedSighting() async {
         let sightings = StoreClientSightings()
@@ -276,6 +338,39 @@ struct ClientEventTests {
                 headers: jsonHeaders(.store(UUID())), body: try body(events)
             ) { #expect($0.status == .badRequest) }
             #expect(try await app.events().isEmpty)
+        }
+    }
+
+    @Test("기기 하나가 하루에 남길 수 있는 수를 넘으면 말없이 버린다")
+    func capsPerDevicePerDay() async throws {
+        try await withMigratedApp { app in
+            let device = UUID()
+            let already = ClientEventController.dailyLimit - 2
+            try await app.sql.raw(
+                """
+                INSERT INTO store_client_events (id, device_id, kind, created_at)
+                SELECT gen_random_uuid(), \(bind: device), 'signedIn', now()
+                  FROM generate_series(1, \(bind: already))
+                """
+            ).run()
+            for _ in 0..<2 {
+                try await app.testing().test(
+                    .POST, APIPath.clientEvents,
+                    headers: jsonHeaders(.store(device)),
+                    body: try body([.signedIn, .signedIn, .signedIn])
+                ) { #expect($0.status == .noContent) }
+            }
+            let count = try await app.sql.raw(
+                "SELECT COUNT(*) AS n FROM store_client_events WHERE device_id = \(bind: device)"
+            ).first()?.decode(column: "n", as: Int.self)
+            #expect(count == ClientEventController.dailyLimit)
+
+            // 다른 기기는 따로 센다.
+            try await app.testing().test(
+                .POST, APIPath.clientEvents,
+                headers: jsonHeaders(.store(UUID())), body: try body([.signedIn])
+            ) { #expect($0.status == .noContent) }
+            #expect(try await app.events().count == ClientEventController.dailyLimit + 1)
         }
     }
 
@@ -389,7 +484,8 @@ struct StoreUsageAPITests {
             try await app.testing().test(
                 .POST, APIPath.clientEvents, headers: json,
                 body: ByteBuffer(data: try JSONEncoder().encode(ClientEventsRequest(
-                    events: [.appViewed(toolID), .notificationTapped(.signedOut)]
+                    // 없는 앱 ID 는 순위에 들지 않는다.
+                    events: [.appViewed(toolID), .notificationTapped(.signedOut), .appViewed(UUID())]
                 )))
             ) { #expect($0.status == .noContent) }
 
@@ -415,15 +511,70 @@ struct StoreUsageAPITests {
                 #expect(today.backgroundOnlyDevices == 1)
                 #expect(today.signedInDevices == 2)
                 #expect(today.signedOutDevices == 1)
-                #expect(today.events.contains(.init(kind: .appViewed, notification: nil, count: 2)))
+                #expect(today.events.contains(.init(kind: .appViewed, notification: nil, count: 3)))
                 #expect(usage.daily.filter { $0.foreground.devices > 0 }.count == 2)
 
                 #expect(usage.events == [
                     .init(kind: .notificationTapped, notification: .signedOut, count: 1),
-                    .init(kind: .appViewed, notification: nil, count: 2),
+                    .init(kind: .appViewed, notification: nil, count: 3),
                 ])
                 #expect(usage.topViewedApps == [.init(appID: toolID, name: "도구", views: 2, devices: 2)])
             }
+        }
+    }
+}
+
+@Suite("스토어 앱 사용 현황 경계")
+struct StoreUsageBoundaryTests {
+    private func usage(_ app: Application, days: Int) async throws -> StoreUsageDTO {
+        try await StoreUsageStats.usage(days: days, timeZone: .current, on: app.db)
+    }
+
+    @Test("다시 로그인하면 로그아웃 기기에서 빠진다")
+    func signingInAgainClearsSignedOut() async throws {
+        try await withMigratedApp { app in
+            let (_, token) = try await app.makeUser(email: "reader@example.com", role: .user)
+            let device = UUID()
+            try await app.testing().test(.GET, APIPath.apps, headers: .store(device, token: "expired")) {
+                #expect($0.status == .unauthorized)
+            }
+            #expect(try await usage(app, days: 1).signedOutDevices == 1)
+
+            try await app.testing().test(.GET, APIPath.apps, headers: .store(device, token: token)) {
+                #expect($0.status == .ok)
+            }
+            #expect(try await usage(app, days: 1).signedOutDevices == 0)
+        }
+    }
+
+    @Test("하루만 보면 어제 본 기기는 빠진다")
+    func oneDayWindow() async throws {
+        try await withMigratedApp { app in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .current
+            let yesterday = calendar.startOfDay(for: Date()).addingTimeInterval(-60 * 60)
+            let old = UUID()
+            try await StoreClientRecorder.write(
+                StoreClientSighting(
+                    client: StoreClientHeader(deviceID: old, build: "59", osVersion: "15.2", mode: .foreground),
+                    userID: nil, auth: .unknown
+                ),
+                now: yesterday, timeZone: .current, on: app.db
+            )
+            try await app.testing().test(.GET, APIPath.meta, headers: .store(UUID())) {
+                #expect($0.status == .ok)
+            }
+
+            let oneDay = try await usage(app, days: 1)
+            #expect(oneDay.devices == 1)
+            #expect(oneDay.daily.count == 1)
+            #expect(oneDay.daily.first?.foreground.devices == 1)
+            #expect(oneDay.builds == [.init(value: "60", devices: 1)])
+
+            let twoDays = try await usage(app, days: 2)
+            #expect(twoDays.devices == 2)
+            #expect(twoDays.daily.map(\.foreground.devices) == [1, 1])
+            #expect(twoDays.last7Days.devices == 2)
         }
     }
 }

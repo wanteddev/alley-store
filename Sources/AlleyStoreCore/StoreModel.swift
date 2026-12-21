@@ -207,6 +207,8 @@ final class StoreModel {
 
     init(builtInServer: URL? = BuiltInServer.url) {
         self.builtInServer = builtInServer
+        // 요청 머리글이 앞에 있었는지를 싣는다 (ADR-0089).
+        ClientIdentity.trackAppActivity()
     }
 
     // MARK: - 시작

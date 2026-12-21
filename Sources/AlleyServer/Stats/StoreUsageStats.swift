@@ -139,25 +139,27 @@ enum StoreUsageStats {
             .map { StoreUsageDTO.EventCount(kind: $0.key.kind, notification: $0.key.notification, count: $0.value) }
             .sorted(by: eventOrder)
 
-        // 상세를 많이 연 앱. 지운 앱도 숫자는 남는다(이름만 없다).
+        // 상세를 많이 연 앱. 없는 앱 ID 는 뺀다. 로그인 없이 받는 경로라 아무 ID 나 올 수 있다.
+        // 한 기기가 여러 번 연 것보다 여러 기기가 연 것을 앞에 둔다. 한 기기가 부풀린
+        // 숫자가 순위를 차지하지 않게 한다.
         result.topViewedApps = try await sql.raw(
             """
             SELECT e.app_id AS app_id, a.name AS name,
                    COUNT(*) AS views, COUNT(DISTINCT e.device_id) AS devices
               FROM store_client_events e
-              LEFT JOIN apps a ON a.id = e.app_id
+              JOIN apps a ON a.id = e.app_id
              WHERE e.kind = \(bind: ClientEventDTO.Kind.appViewed.rawValue)
                AND e.app_id IS NOT NULL
                AND e.created_at >= \(bind: windowStart)
              GROUP BY e.app_id, a.name
-             ORDER BY views DESC, devices DESC, e.app_id
+             ORDER BY devices DESC, views DESC, e.app_id
              LIMIT \(unsafeRaw: String(StoreUsageDTO.topAppsLimit))
             """
         ).all().compactMap { row in
             guard let appID = try? row.decode(column: "app_id", as: UUID.self) else { return nil }
             return StoreUsageDTO.ViewedApp(
                 appID: appID,
-                name: (try? row.decode(column: "name", as: String?.self)) ?? nil,
+                name: (try? row.decode(column: "name", as: String.self)) ?? "",
                 views: int(row, "views"),
                 devices: int(row, "devices")
             )

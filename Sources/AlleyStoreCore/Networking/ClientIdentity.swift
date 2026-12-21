@@ -1,5 +1,7 @@
 import AlleyShared
+import AppKit
 import Foundation
+import os
 
 /// 서버에 보내는 모든 요청에 싣는 기기 머리글 (ADR-0089).
 ///
@@ -10,6 +12,34 @@ enum ClientIdentity {
 
     /// 이 프로세스가 싣는 머리글. 빌드·macOS·모드는 프로세스가 사는 동안 바뀌지 않는다.
     static let current = header()
+
+    // MARK: - 앞에 있나
+
+    /// 스토어 앱이 지금 활성 앱인가. 요청을 만드는 자리는 메인 액터가 아닐 수 있어서
+    /// `NSApp.isActive` 를 직접 읽지 않고, 메인 액터가 알림으로 받아 적어 둔 값을 읽는다.
+    private static let active = OSAllocatedUnfairLock(initialState: false)
+    @MainActor private static var isTracking = false
+
+    static var isAppActive: Bool { active.withLock { $0 } }
+
+    /// 활성 상태를 따라가기 시작한다. 스토어 앱이 뜰 때 한 번 부른다. 백그라운드 확인
+    /// 프로세스는 부르지 않으므로 늘 뒤에 있는 것으로 친다.
+    @MainActor
+    static func trackAppActivity() {
+        guard !isTracking else { return }
+        isTracking = true
+        let isActive = NSApp?.isActive ?? false
+        active.withLock { $0 = isActive }
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
+            active.withLock { $0 = true }
+        }
+        center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { _ in
+            active.withLock { $0 = false }
+        }
+    }
+
+    // MARK: - 머리글
 
     static func header(
         defaults: UserDefaults = .standard,

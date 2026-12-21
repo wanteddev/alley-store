@@ -46,9 +46,11 @@ public struct StoreUsageDTO: Codable, Sendable, Equatable {
     public struct Day: Codable, Sendable, Equatable {
         /// `2026-12-21` 꼴.
         public var day: String
-        /// 창을 연 기기와 사람. 하루 활성 사용자(DAU)에 가깝다.
+        /// 요청 시점에 스토어 앱이 앞에 있던(활성 앱이던) 기기와 사람. 하루 활성
+        /// 사용자(DAU)에 가깝다. 창을 띄워둔 채 뒤에서 도는 확인은 여기 들지 않는다.
         public var foreground: Reach
-        /// 창은 열지 않고 백그라운드 확인만 돈 기기.
+        /// 스토어 앱이 앞에 온 적 없이 뒤에서만 요청한 기기. 창 없는 백그라운드 확인과
+        /// 창을 띄워둔 채 다른 앱을 쓰는 동안의 확인이 여기 든다.
         public var backgroundOnlyDevices: Int
         /// 그날 로그인한 채로 요청을 보낸 기기.
         public var signedInDevices: Int
@@ -73,15 +75,15 @@ public struct StoreUsageDTO: Codable, Sendable, Equatable {
         }
     }
 
-    /// 상세를 많이 연 앱.
+    /// 상세를 많이 연 앱. 지금 있는 앱만 싣는다.
     public struct ViewedApp: Codable, Sendable, Equatable {
         public var appID: UUID
-        /// 지워진 앱이면 nil 이다.
-        public var name: String?
+        public var name: String
         public var views: Int
+        /// 연 기기 수. 순위는 이것이 먼저다.
         public var devices: Int
 
-        public init(appID: UUID, name: String?, views: Int, devices: Int) {
+        public init(appID: UUID, name: String, views: Int, devices: Int) {
             self.appID = appID
             self.name = name
             self.views = views
@@ -106,7 +108,7 @@ public struct StoreUsageDTO: Codable, Sendable, Equatable {
     public var daily: [Day]
     /// 기간 전체의 이벤트 건수.
     public var events: [EventCount]
-    /// 상세를 많이 연 앱, 많은 순으로 최대 `topAppsLimit` 개.
+    /// 상세를 많이 연 앱, 연 기기가 많은 순으로 최대 `topAppsLimit` 개.
     public var topViewedApps: [ViewedApp]
 
     public init(

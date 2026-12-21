@@ -15,6 +15,13 @@ struct ClientEventController: RouteCollection {
     /// 본문 상한. 이벤트 50개가 넉넉히 들어간다.
     static let maximumBodySize: Vapor.ByteCount = "16kb"
 
+    /// 기기 하나가 하루(서버 시간대)에 남길 수 있는 이벤트 수. 넘친 것은 말없이 버린다.
+    ///
+    /// 로그인 없이 받는 경로라 누구나 표를 불릴 수 있다. 정상 사용은 하루 수십 건이다.
+    /// 서버가 여러 대여도 맞도록 데이터베이스에 쌓인 것으로 센다. 동시에 온 요청끼리는
+    /// 조금 넘을 수 있지만 한 묶음(50개)을 넘지 않는다.
+    static let dailyLimit = 500
+
     func boot(routes: any RoutesBuilder) throws {
         routes
             .grouped(SessionAuthenticator())
@@ -73,11 +80,26 @@ struct ClientEventController: RouteCollection {
         }
         guard !events.isEmpty, let sql = request.db as? any SQLDatabase else { return .noContent }
 
-        let userID = request.auth.get(User.self)?.id
         let now = Date()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let today = calendar.startOfDay(for: now)
+        let recorded = try await sql.raw(
+            """
+            SELECT COUNT(*) AS n FROM store_client_events
+             WHERE device_id = \(bind: client.deviceID) AND created_at >= \(bind: today)
+            """
+        ).first()?.decode(column: "n", as: Int.self) ?? 0
+        let room = Self.dailyLimit - recorded
+        // 넘쳐도 성공으로 답한다. 실패로 답하면 앱은 버릴 뿐이지만, 꾸며 보내는 쪽에 상한을
+        // 알려줄 까닭이 없다.
+        guard room > 0 else { return .noContent }
+        let accepted = events.prefix(room)
+
+        let userID = request.auth.get(User.self)?.id
         var insert = sql.insert(into: "store_client_events")
             .columns("id", "device_id", "user_id", "kind", "notification", "app_id", "created_at")
-        for event in events {
+        for event in accepted {
             insert = insert.values(
                 SQLBind(UUID()),
                 SQLBind(client.deviceID),

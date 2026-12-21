@@ -161,6 +161,7 @@ public enum BackgroundUpdateCheck {
         // 보내지 못했으면 기억하지 않는다. 기억하면 다음 차례에 "이미 알렸다" 로 넘어간다.
         if await post(title: notice.title, body: notice.body, id: notificationID, kind: .updates) {
             UpdatePreferences.rememberNotified(remember)
+            await reportShown(.updates)
         }
     }
 
@@ -186,6 +187,7 @@ public enum BackgroundUpdateCheck {
         let id = newAppsNotificationPrefix + notice.identifier
         if await post(title: notice.title, body: notice.body, id: id, kind: .newApps, userInfo: userInfo) {
             UpdatePreferences.rememberSeen(remember)
+            await reportShown(.newApps)
         }
     }
 
@@ -205,7 +207,15 @@ public enum BackgroundUpdateCheck {
             kind: .signedOut
         ) {
             UpdatePreferences.rememberSignedOut(SignedOutNotice.fingerprint(of: token))
+            await reportShown(.signedOut)
         }
+    }
+
+    /// 띄운 알림을 지표로 보낸다 (ADR-0089). **기억한 뒤에 부른다.** 보내기가 늦거나
+    /// 프로세스가 그 사이 끝나도 같은 알림을 다음 차례에 또 띄우지 않게 하려는 것이다.
+    /// 이 프로세스는 곧 끝나므로 기다린다. 실패는 `ClientEvents` 가 버린다.
+    private static func reportShown(_ kind: ClientEventDTO.Notification) async {
+        await ClientEvents.shared.send(now: .notificationShown(kind))
     }
 
     private static func isStoreAppRunning() -> Bool {
@@ -239,8 +249,6 @@ public enum BackgroundUpdateCheck {
         content.userInfo = userInfo.merging(["kind": kind.rawValue]) { current, _ in current }
         do {
             try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
-            // 이 프로세스는 곧 끝나므로 보내기를 기다린다. 실패는 `ClientEvents` 가 버린다.
-            await ClientEvents.shared.send(now: .notificationShown(kind))
             return true
         } catch {
             log.error("알림을 보내지 못했습니다 [\(error.localizedDescription, privacy: .public)]")

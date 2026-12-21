@@ -13,7 +13,10 @@ import Foundation
 public struct StoreClientHeader: Sendable, Equatable {
     public static let name = "X-Alley-Client"
 
-    /// 창을 열고 쓰는 중인가, 창 없는 백그라운드 확인인가.
+    /// 요청 시점에 스토어 앱이 앞에(활성 앱으로) 있었나.
+    ///
+    /// `foreground` 는 사람이 스토어 앱을 보고 있던 때다. 창 없는 백그라운드 확인과,
+    /// 창을 띄워둔 채 다른 앱을 쓰는 동안 도는 주기 확인은 `background` 다.
     public enum Mode: String, Sendable, CaseIterable {
         case foreground
         case background

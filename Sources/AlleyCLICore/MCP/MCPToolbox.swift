@@ -188,9 +188,11 @@ enum MCPToolbox {
             description: """
                 스토어 앱 사용 현황. **관리자만 부를 수 있다.** 최근 며칠 동안 스토어 앱이 \
                 깔려 쓰인 기기 수(devices), 최근 7일·30일 기기와 사람(last7Days, last30Days), \
-                로그인이 풀린 채로 남은 기기(signedOutDevices), 빌드·macOS 분포, 날마다 창을 \
-                연 기기·사람과 백그라운드 확인만 돈 기기(daily), 알림 표시·탭과 앱 상세 열기 \
-                같은 이벤트 건수(events), 상세를 많이 연 앱(topViewedApps)이 온다. \
+                로그인이 풀린 채로 남은 기기(signedOutDevices), 빌드·macOS 분포, 날마다 \
+                스토어 앱이 앞에 있던(요청 시점에 활성 앱이던) 기기·사람(daily.foreground)과 \
+                뒤에서만 요청한 기기(backgroundOnlyDevices), 알림 표시·탭과 앱 상세 열기 \
+                같은 이벤트 건수(events), 상세를 연 기기가 많은 앱(topViewedApps)이 온다. \
+                창을 띄워둔 채 다른 앱을 쓰는 동안의 주기 확인은 foreground 에 들지 않는다. \
                 기기는 추정치가 아니라 스토어 앱이 요청마다 싣는 기기 머리글로 센 것이고, \
                 그 머리글을 싣는 새 빌드부터 쌓인다. 예전 빌드를 쓰는 맥은 잡히지 않는다. \
                 사람은 로그인한 채로 본 경우만 센다. 날은 서버 시간대(timeZone)로 끊고, \

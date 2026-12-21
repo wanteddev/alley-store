@@ -46,6 +46,37 @@ struct ClientIdentityTests {
     }
 }
 
+@Suite("앞에 있을 때만 foreground")
+struct ClientActivityTests {
+    /// 창을 띄워둔 채 다른 앱을 쓰는 동안의 주기 확인이 "창을 연 기기" 로 잡히지 않게 한다.
+    @Test("앱이 앞에 없으면 background 로 싣는다", arguments: [true, false])
+    func followsActivity(_ isActive: Bool) throws {
+        var client = StoreClient(server: URL(string: "https://store.example.com")!)
+        client.identity = StoreClientHeader(deviceID: UUID(), build: "60", osVersion: "15.2", mode: .foreground)
+        client.isAppActive = { isActive }
+        let request = client.makeRequest(URL(string: "https://store.example.com/api/v1/apps")!)
+        let raw = try #require(request.value(forHTTPHeaderField: StoreClientHeader.name))
+        #expect(StoreClientHeader(parsing: raw)?.mode == (isActive ? .foreground : .background))
+    }
+
+    @Test("백그라운드 프로세스는 앞에 있어도 background 다")
+    func backgroundStaysBackground() throws {
+        var client = StoreClient(server: URL(string: "https://store.example.com")!)
+        client.identity = StoreClientHeader(deviceID: UUID(), build: "60", osVersion: "15.2", mode: .background)
+        client.isAppActive = { true }
+        let raw = try #require(
+            client.makeRequest(URL(string: "https://store.example.com/api/v1/apps")!)
+                .value(forHTTPHeaderField: StoreClientHeader.name)
+        )
+        #expect(StoreClientHeader(parsing: raw)?.mode == .background)
+    }
+
+    @Test("이벤트 전송은 짧게 끊는다")
+    func eventsTimeoutIsShort() {
+        #expect(StoreClient.eventsTimeout <= 5)
+    }
+}
+
 @Suite("행동 이벤트 보내기")
 struct ClientEventsTests {
     /// 보낸 묶음을 모은다.

@@ -15,9 +15,14 @@ import Vapor
 ///
 /// **쓰기가 요청을 망치지 않는다.** 실패는 로그만 남기고 삼킨다. 같은 기기가 같은
 /// 상태로 계속 오면 `resolution` 안에서는 다시 쓰지 않는다 (`StoreClientSightings`).
+///
+/// **API 경로에서 404 가 아닌 응답만 남긴다.** 머리글은 누구나 꾸며 보낼 수 있다. 아무
+/// 주소에나 랜덤 기기 ID 를 실어 보내 표를 불리는 길을 좁힌다. 스토어 앱은 API 만 부른다.
 struct StoreClientTracker: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
-        guard let raw = request.headers.first(name: StoreClientHeader.name) else {
+        guard request.url.path.hasPrefix(APIPath.apiRoot + "/"),
+              let raw = request.headers.first(name: StoreClientHeader.name)
+        else {
             return try await next.respond(to: request)
         }
         guard let client = StoreClientHeader(parsing: raw) else {
@@ -38,6 +43,7 @@ struct StoreClientTracker: AsyncMiddleware {
     }
 
     private func record(_ client: StoreClientHeader, status: HTTPResponseStatus, on request: Request) async {
+        guard status != .notFound else { return }
         let auth: StoreClientSighting.Auth
         if status == .unauthorized {
             auth = .signedOut
@@ -74,18 +80,22 @@ struct StoreClientSighting: Sendable, Equatable {
 enum StoreClientRecorder {
     /// 같은 상태를 다시 쓰기까지 기다리는 시간. 사람 토큰의 마지막 사용 시각과 같다.
     static let resolution: TimeInterval = UserTokenAuthenticator.usageResolution
+    /// 쓰기에 실패한 기기를 다시 쓰기까지 기다리는 시간.
+    static let failureBackoff: TimeInterval = 30
 
     static func record(_ sighting: StoreClientSighting, now: Date = Date(), on request: Request) async {
         let timeZone = TimeZone.current
         let day = dayLabel(now, timeZone: timeZone)
-        guard await request.application.storeClientSightings.shouldWrite(sighting, day: day, now: now) else {
+        let sightings = request.application.storeClientSightings
+        guard await sightings.shouldWrite(sighting, day: day, now: now) else {
             return
         }
         do {
             try await write(sighting, now: now, timeZone: timeZone, on: request.db)
         } catch {
-            // 다음 요청에 다시 쓰도록 기억을 지운다.
-            await request.application.storeClientSightings.forget(sighting.client.deviceID)
+            // 곧바로 다시 쓰지 않는다. 데이터베이스가 아프면 그 기기의 요청마다 실패할 쓰기를
+            // 기다리게 된다. `failureBackoff` 동안은 건너뛰고 그 뒤에 다시 쓴다.
+            await sightings.failed(sighting.client.deviceID, now: now)
             request.logger.warning("스토어 앱 기기 기록을 남기지 못했습니다: \(error)")
         }
     }
@@ -169,15 +179,29 @@ actor StoreClientSightings {
         var sighting: StoreClientSighting
         var day: String
         var writtenAt: Date
+        /// 쓰기에 실패했으면 이때까지 건너뛴다.
+        var retryAfter: Date?
     }
 
-    /// 들고 있을 기기 수. 넘치면 통째로 비운다. 비우면 한 번씩 더 쓸 뿐이다.
-    private let capacity = 10_000
+    /// 들고 있을 기기 수.
+    ///
+    /// **넘쳐도 통째로 비우지 않는다.** 꾸민 기기 ID 를 쏟아부을 때 통째로 비우면 정상
+    /// 기기까지 기억을 잃고 요청마다 다시 쓴다. 넘치면 이미 기한이 지난 것만 버리고,
+    /// 그래도 차 있으면 처음 보는 기기는 기억하지 않는다(쓰기는 한다).
+    private let capacity: Int
     private var entries: [UUID: Entry] = [:]
+
+    init(capacity: Int = 10_000) {
+        self.capacity = capacity
+    }
 
     func shouldWrite(_ sighting: StoreClientSighting, day: String, now: Date) -> Bool {
         let id = sighting.client.deviceID
+        if let retryAfter = entries[id]?.retryAfter, now < retryAfter {
+            return false
+        }
         if let last = entries[id],
+           last.retryAfter == nil,
            now.timeIntervalSince(last.writtenAt) < StoreClientRecorder.resolution,
            last.day == day,
            last.sighting.client == sighting.client,
@@ -187,7 +211,10 @@ actor StoreClientSightings {
         {
             return false
         }
-        if entries.count >= capacity { entries.removeAll(keepingCapacity: true) }
+        if entries[id] == nil, entries.count >= capacity {
+            entries = entries.filter { now.timeIntervalSince($0.value.writtenAt) < StoreClientRecorder.resolution }
+            guard entries.count < capacity else { return true }
+        }
         // 인증을 모르는 요청은 기억한 인증 상태를 덮지 않는다.
         var remembered = sighting
         if sighting.auth == .unknown, let last = entries[id] {
@@ -198,9 +225,14 @@ actor StoreClientSightings {
         return true
     }
 
-    func forget(_ deviceID: UUID) {
-        entries[deviceID] = nil
+    /// 쓰기에 실패했다. `failureBackoff` 동안 그 기기는 건너뛰고, 그 뒤에는 상태가 같아도 쓴다.
+    func failed(_ deviceID: UUID, now: Date) {
+        guard var entry = entries[deviceID] else { return }
+        entry.retryAfter = now.addingTimeInterval(StoreClientRecorder.failureBackoff)
+        entries[deviceID] = entry
     }
+
+    var count: Int { entries.count }
 }
 
 extension Application {
@@ -277,6 +309,10 @@ public struct CreateStoreClients: AsyncMigration {
         ).run()
         try await sql.raw(
             "CREATE INDEX store_client_events_created_idx ON store_client_events (created_at)"
+        ).run()
+        // 기기·날 상한(`ClientEventController.dailyLimit`)을 셀 때 쓴다.
+        try await sql.raw(
+            "CREATE INDEX store_client_events_device_idx ON store_client_events (device_id, created_at)"
         ).run()
     }
 
