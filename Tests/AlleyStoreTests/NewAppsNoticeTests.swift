@@ -72,7 +72,8 @@ struct NewAppsNoticeTests {
         #expect(result.notice == NewAppsNotice(
             title: "DrawScreen이 나왔습니다",
             body: "화면에 바로 그립니다. 눌러서 살펴보세요.",
-            appID: draw.id
+            appID: draw.id,
+            identifier: draw.id.uuidString
         ))
         #expect(result.remember == [known.id.uuidString, draw.id.uuidString])
     }
@@ -88,9 +89,9 @@ struct NewAppsNoticeTests {
     @Test("여럿이면 이름순으로 적고 누를 앱은 없다")
     func several() {
         let notice = plan([app("Zen Mode"), app("Picboard")], seen: []).notice
-        #expect(notice == NewAppsNotice(
-            title: "새 앱이 나왔습니다", body: "Picboard, Zen Mode. 눌러서 살펴보세요.", appID: nil
-        ))
+        #expect(notice?.title == "새 앱이 나왔습니다")
+        #expect(notice?.body == "Picboard, Zen Mode. 눌러서 살펴보세요.")
+        #expect(notice?.appID == nil)
     }
 
     @Test("넷 이상이면 셋까지 적고 나머지는 수로 줄인다")
@@ -98,6 +99,19 @@ struct NewAppsNoticeTests {
         let apps = ["DrawScreen", "Usami", "Picboard", "Zen Mode", "Where Was I"].map { app($0) }
         let notice = plan(apps, seen: []).notice
         #expect(notice?.body == "DrawScreen, Picboard, Usami 외 2개. 눌러서 살펴보세요.")
+    }
+
+    @Test("알림 이름은 알린 앱들로 정해, 다른 앱이면 앞 알림을 덮지 않는다")
+    func identifierPerApps() {
+        let x = app("X"), y = app("Y"), z = app("Z")
+        let one = NewAppsNotice.notice(for: [x])?.identifier
+        #expect(one == x.id.uuidString)
+        #expect(one != NewAppsNotice.notice(for: [y])?.identifier)
+        // 여럿이면 순서와 상관없이 같은 묶음은 같은 이름, 다른 묶음은 다른 이름이다.
+        let xy = NewAppsNotice.notice(for: [x, y])?.identifier
+        #expect(xy == NewAppsNotice.notice(for: [y, x])?.identifier)
+        #expect(xy != NewAppsNotice.notice(for: [x, z])?.identifier)
+        #expect(xy?.count == 64)
     }
 
     @Test("한 번 알린 앱은 다시 알리지 않는다")
@@ -124,6 +138,28 @@ struct NewAppsNoticeTests {
         #expect(Josa.subject(appName: "Tool 2") == "Tool 2가")
         #expect(Josa.subject(appName: "Tool 3") == "Tool 3이")
         #expect(Josa.subject(appName: "Tool!") == "Tool!이(가)")
+    }
+
+    @Test("본 앱 기억은 없음과 비어 있음을 가르고, 창에서 받은 출시 앱을 더한다")
+    func seenAppsInDefaults() throws {
+        let suite = "NewAppsNoticeTests.\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+
+        #expect(UpdatePreferences.seenApps(store) == nil)
+        UpdatePreferences.rememberSeen([], store)
+        #expect(UpdatePreferences.seenApps(store) == [])
+        store.removeObject(forKey: UpdatePreferences.seenAppsKey)
+
+        // 기억이 없을 때 창에서 받으면 그 목록으로 시작한다. 출시본 없는 앱은 넣지 않는다.
+        let notes = app("Notes"), draft = app("Draft", released: false)
+        UpdatePreferences.markSeen([notes, draft], store)
+        #expect(UpdatePreferences.seenApps(store) == [notes.id.uuidString])
+
+        // 있던 기억은 지우지 않고 더한다.
+        let usami = app("Usami")
+        UpdatePreferences.markSeen([usami], store)
+        #expect(UpdatePreferences.seenApps(store) == [notes.id.uuidString, usami.id.uuidString])
     }
 
     @Test("로그인이 풀렸다는 알림은 같은 토큰에 한 번만")

@@ -1,4 +1,5 @@
 import AlleyShared
+import CryptoKit
 import Foundation
 
 /// 스토어 앱이 꺼져 있을 때 띄울 새 앱 알림 (ADR-0088).
@@ -10,6 +11,12 @@ struct NewAppsNotice: Equatable {
     var body: String
     /// 앱이 하나면 그 앱. 알림을 누르면 그 앱 화면을 연다 (`AppLinkInbox`).
     var appID: UUID?
+    /// 알림 센터에서 이 알림을 가리키는 이름의 뒷부분. 알린 앱들로 정한다.
+    ///
+    /// 알림마다 다르게 둔다. 같은 이름이면 아직 보지 않은 앞 알림을 다음 알림이 지운다.
+    /// 같은 앱들이면 같은 이름이라, 다시 보내도 겹쳐 쌓이지 않는다.
+    var identifier: String
+
 
     /// 알릴 것과, 알린 뒤 기억해 둘 본 앱.
     ///
@@ -47,13 +54,19 @@ struct NewAppsNotice: Equatable {
             return NewAppsNotice(
                 title: "\(Josa.subject(appName: first.name)) 나왔습니다",
                 body: summary.isEmpty ? prompt : "\(summary) \(prompt)",
-                appID: first.id
+                appID: first.id,
+                identifier: first.id.uuidString
             )
         }
         let limit = UpdateNotice.namedLimit
         let names = fresh.prefix(limit).map(\.name).joined(separator: ", ")
         let rest = fresh.count - limit
         let who = rest > 0 ? "\(names) 외 \(rest)개" : names
-        return NewAppsNotice(title: "새 앱이 나왔습니다", body: "\(who). \(prompt)", appID: nil)
+        // 여럿이면 앱 ID 를 늘어놓기엔 길어 정렬한 ID 들의 지문으로 줄인다.
+        let ids = fresh.map(\.id.uuidString).sorted().joined(separator: ",")
+        let digest = SHA256.hash(data: Data(ids.utf8)).map { String(format: "%02x", $0) }.joined()
+        return NewAppsNotice(
+            title: "새 앱이 나왔습니다", body: "\(who). \(prompt)", appID: nil, identifier: digest
+        )
     }
 }

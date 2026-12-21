@@ -25,8 +25,10 @@ public enum BackgroundUpdateCheck {
     /// 알림 센터에서 이 알림을 가리키는 이름. 새 알림이 앞의 것을 갈아끼운다. 업데이트
     /// 수가 바뀔 때마다 알림이 쌓이면 무엇이 지금 것인지 알 수 없다.
     static let notificationID = "update-check"
-    /// 새 앱 알림. 업데이트 알림과 따로 둔다. 같은 이름이면 하나가 다른 하나를 지운다.
-    static let newAppsNotificationID = "new-apps"
+    /// 새 앱 알림 이름의 앞부분. 뒤에 무엇을 알렸는지가 붙는다 (`NewAppsNotice.identifier`).
+    /// 업데이트 알림과 달리 쌓는다. 갈아끼우면 아직 보지 않은 앞 알림의 앱이 사라지는데,
+    /// 그 앱은 이미 본 것으로 기억돼 다시 알리지 않는다.
+    static let newAppsNotificationPrefix = "new-apps."
     /// 로그인이 풀렸다는 알림.
     static let signedOutNotificationID = "signed-out"
 
@@ -64,7 +66,18 @@ public enum BackgroundUpdateCheck {
         }
 
         var client = StoreClient(server: server)
-        client.token = await renewedIfDue(token, client: client, credentials: credentials) ?? token
+        client.token = token
+        switch await renewIfDue(token, client: client, credentials: credentials) {
+        case .kept:
+            break
+        case .renewed(let renewed):
+            client.token = renewed
+        case .superseded:
+            // 기다리는 사이 사람이 스토어 앱에서 로그아웃하거나 다시 로그인했다. 그쪽이 정한
+            // 것을 따르고 이번 차례는 그만둔다.
+            log.notice("갱신하는 사이 키체인의 토큰이 바뀌어 그만둡니다")
+            return
+        }
         let apps: [AppDTO]
         do {
             apps = try await client.apps()
@@ -89,24 +102,44 @@ public enum BackgroundUpdateCheck {
         await noticeNewApps(in: apps, installed: installed, isSelf: isSelf)
     }
 
-    /// 수명의 절반이 지난 토큰을 갱신하고 키체인에 넣는다 (ADR-0088). 갱신하지 않았으면 nil.
+    private enum Renewal {
+        /// 갱신하지 않았거나 못 했다. 지금 토큰으로 계속한다.
+        case kept
+        case renewed(String)
+        /// 갱신하는 사이 키체인의 토큰이 바뀌었다. 새 토큰을 넣지 않았다.
+        case superseded
+    }
+
+    /// 수명의 절반이 지난 토큰을 갱신하고 키체인에 넣는다 (ADR-0088).
     ///
     /// 스토어 앱 창에서만 갱신하면 7일 안에 한 번도 열지 않은 사람은 로그아웃된다. 이
     /// 확인은 4시간마다 돌므로 여기서도 갱신한다. **실패하면 지금 토큰으로 계속한다.** 아직
     /// 유효하다. 로그인한 지 오래됐거나(403) 예전 서버(404)여도, 연결이 끊겨도 같다
-    /// (`StoreModel.renewSessionIfDue` 와 같은 원칙). 스토어 앱이 떠 있으면 여기까지 오지
-    /// 않으므로 둘이 같은 토큰을 두고 다투지 않는다.
-    private static func renewedIfDue(_ token: String, client: StoreClient, credentials: Credentials) async -> String? {
-        guard SessionRenewal.isDue(token) else { return nil }
+    /// (`StoreModel.renewSessionIfDue` 와 같은 원칙). 창과 달리 "갱신해도 소용없는 토큰" 을
+    /// 기억하지 않는다. 로그인 90일에 닿으면 4시간마다 403 을 한 번씩 받는다. 하루 여섯 번이라
+    /// 기억할 자리를 따로 두지 않았다.
+    ///
+    /// **넣기 직전에 키체인을 다시 읽는다.** 확인을 시작할 때 스토어 앱이 떠 있지 않았어도,
+    /// 갱신 답을 기다리는 사이 사람이 스토어 앱을 열어 로그아웃할 수 있다. 그때 새 토큰을
+    /// 넣으면 로그아웃이 되살아난다. 다시 읽은 것과 넣는 것 사이의 아주 짧은 틈은 남는다.
+    private static func renewIfDue(_ token: String, client: StoreClient, credentials: Credentials) async -> Renewal {
+        guard SessionRenewal.isDue(token) else { return .kept }
+        let renewed: TokenExchangeResponse
         do {
-            let renewed = try await client.renewSession()
-            credentials.setToken(renewed.token, for: client.server)
-            log.notice("세션을 갱신했습니다")
-            return renewed.token
+            renewed = try await client.renewSession()
         } catch {
             log.notice("세션을 갱신하지 못해 지금 토큰으로 계속합니다 [\(error.localizedDescription, privacy: .public)]")
-            return nil
+            return .kept
         }
+        guard credentials.token(for: client.server) == token else { return .superseded }
+        if credentials.setToken(renewed.token, for: client.server) {
+            log.notice("세션을 갱신했습니다")
+        } else {
+            // 이번 차례는 새 토큰으로 묻는다. 다음 차례는 키체인에 남은 옛 토큰으로 다시
+            // 갱신을 시도한다. 옛 토큰도 아직 유효하다.
+            log.error("세션을 갱신했지만 키체인에 넣지 못했습니다")
+        }
+        return .renewed(renewed.token)
     }
 
     private static func noticeUpdates(
@@ -150,7 +183,8 @@ public enum BackgroundUpdateCheck {
         }
         var userInfo: [String: String] = [:]
         if let appID = notice.appID { userInfo["appID"] = appID.uuidString }
-        if await post(title: notice.title, body: notice.body, id: newAppsNotificationID, kind: "newApps", userInfo: userInfo) {
+        let id = newAppsNotificationPrefix + notice.identifier
+        if await post(title: notice.title, body: notice.body, id: id, kind: "newApps", userInfo: userInfo) {
             UpdatePreferences.rememberSeen(remember)
         }
     }
@@ -181,7 +215,9 @@ public enum BackgroundUpdateCheck {
             .contains { $0.processIdentifier != me }
     }
 
-    /// `kind` 는 알림 종류다 (`updates`, `newApps`, `signedOut`). 누른 쪽이 알림을 가릴 때 쓴다.
+    /// `kind` 는 알림 종류다 (`updates`, `newApps`, `signedOut`). 지금은 아무도 읽지 않는다.
+    /// 누른 알림이 어느 종류인지 탭 이벤트에 실으려고 미리 넣어 둔다. 이름을 바꾸면 그쪽
+    /// 집계가 갈린다.
     private static func post(
         title: String,
         body: String,
@@ -244,9 +280,15 @@ public enum BackgroundUpdateCheck {
 
     /// 스토어 앱을 열었으면 띄워둔 알림은 낡은 것이다. 열면서 확인을 다시 하고, 목록에서
     /// 새 앱도 보이고, 로그인이 풀렸으면 로그인 화면이 보이니 걷는다.
+    ///
+    /// 새 앱 알림은 이름이 그때그때 달라 떠 있는 것을 훑어 앞부분으로 고른다.
     static func clearDeliveredNotice() {
-        UNUserNotificationCenter.current().removeDeliveredNotifications(
-            withIdentifiers: [notificationID, newAppsNotificationID, signedOutNotificationID]
-        )
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let newApps = await center.deliveredNotifications()
+                .map(\.request.identifier)
+                .filter { $0.hasPrefix(newAppsNotificationPrefix) }
+            center.removeDeliveredNotifications(withIdentifiers: [notificationID, signedOutNotificationID] + newApps)
+        }
     }
 }
