@@ -337,6 +337,9 @@ Google 에서는 `hd`(hosted domain) claim 까지 함께 봅니다. 그 claim �
 | `notification_targets` | app_id(nullable), 종류, 이름, 엔드포인트                     |
 | `expiry_notices` | 만료 감시 대상, 알릴 때 본 만료 시각, 마지막으로 알린 단계 ([ADR-0084](adr/0084-watch-expiry-in-stages-and-ask-for-the-membership-date.md)) |
 | `expiry_source_failures` | 만료 정보를 못 읽은 곳, 실패가 시작된 때, 알린 때 (ADR-0084) |
+| `store_clients` | 스토어 앱 기기 ID(랜덤 UUID), 마지막 사람, 빌드, macOS, 처음·마지막 본 때, 창·백그라운드·로그인·로그아웃 마지막 시각 ([ADR-0089](adr/0089-store-app-usage-metrics-on-own-server.md)) |
+| `store_client_days` | 기기·날(서버 시간대)마다 사람, 창을 열었나, 백그라운드만 돌았나, 로그인·로그아웃 상태였나 (ADR-0089) |
+| `store_client_events` | 기기, 사람(로그인했으면), 종류(알림 표시·탭, 앱 상세 열기, 로그인), 알림 갈래, 앱, 시각 (ADR-0089) |
 
 
 버전 상태 머신:
@@ -690,6 +693,9 @@ PUT   /api/v1/apps/:id/video           # 앱 동영상 올리기·갈아끼우�
 POST  /api/v1/versions/:id/feedback    # 별점·피드백 남기기
 POST  /api/v1/apps/:id/notification-targets  # 알림 채널 등록 (ADR-0059)
 GET   /api/v1/admin/portal/certificates      # 인증서 만료 현황 (ASC API)
+GET   /api/v1/admin/stats/downloads    # 다운로드 현황과 달별 추이 (관리자, ADR-0087)
+GET   /api/v1/admin/stats/clients      # 스토어 앱 사용 현황 (관리자, ADR-0089)
+POST  /api/v1/client-events            # 스토어 앱 행동 이벤트 (로그인 없이도, ADR-0089)
 ```
 
 경로 상수는 `AlleyShared/APIPath.swift`에서만 정의합니다. 서버·워커·앱이 각자
@@ -706,7 +712,7 @@ GET   /api/v1/admin/portal/certificates      # 인증서 만료 현황 (ASC API)
 까지 적어주는데(ADR-0023), 그것을 읽고 파일을 고치고 다시 올리는 것은 사람이 합니다.
 에이전트는 그 셋을 이어서 합니다.
 
-내주는 도구는 열다섯입니다.
+내주는 도구는 열여섯입니다.
 
 | 도구 | 하는 일 |
 | --- | --- |
@@ -717,6 +723,7 @@ GET   /api/v1/admin/portal/certificates      # 인증서 만료 현황 (ASC API)
 | `sparkle_feed` | `SUPublicEDKey` 와 지금 쓸 수 있는 상태인지 (ADR-0057). 피드 주소는 서버도 모른다 |
 | `app_feedback` | 그 앱에 들어온 별점과 피드백 |
 | `download_stats` | 스토어 전체 다운로드 현황과 달별 추이. **관리자만** 받는다 ([ADR-0087](adr/0087-mcp-reads-store-download-stats-for-admins.md)) |
+| `store_usage` | 스토어 앱이 쓰이는 기기·사람, 로그인이 풀린 기기, 빌드·macOS 분포, 일별 추이와 이벤트. **관리자만** 받는다 ([ADR-0089](adr/0089-store-app-usage-metrics-on-own-server.md)) |
 | `app_details` · `update_app` | 앱 상세의 이름, 소개, 설명, 분류, 태그. 넣은 항목만 바뀌고 빈 값은 그대로 둔다 ([ADR-0077](adr/0077-mcp-edits-app-details-and-screenshots.md)) |
 | `add_screenshots` · `remove_screenshot` · `save_screenshots` | 스크린샷을 올리고, 지우고, 내려받는다. 콘솔과 같은 규칙(5장, 5MB, PNG·JPEG)을 지난다 |
 | `set_video` · `remove_video` | 동영상을 올리거나 갈아끼우고, 지운다. 콘솔과 같은 규칙(하나, 60초, 50MB, MP4·MOV)을 지난다 ([ADR-0079](adr/0079-app-video-goes-through-a-presigned-redirect.md)) |
@@ -729,7 +736,7 @@ GET   /api/v1/admin/portal/certificates      # 인증서 만료 현황 (ASC API)
 **운영 기능은 넣지 않습니다.** 워커 조작, 워커 릴리스 올리기, 스토어 앱 조립은
 스토어 전체를 흔드는 일이라 잘못 부르면 서명 파이프라인이 멈춥니다. 필요해지면 별도
 서버로 만들고 자격증명도 나눕니다. 관리자 경로 가운데 사람 토큰에 열린 것은 다운로드
-현황 읽기 하나뿐입니다 (ADR-0087).
+현황과 스토어 앱 사용 현황 읽기 둘뿐입니다 (ADR-0087, ADR-0089).
 
 **실패는 오류가 아니라 결과로 갑니다.** 서명이 실패했다거나 앱 이름을 잘못 적었다는
 것은 모델이 읽고 다음 수를 정해야 하는 사실입니다. 전송 오류로 던지면 그 말이 모델에
