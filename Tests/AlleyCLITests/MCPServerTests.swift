@@ -149,7 +149,7 @@ struct MCPServerTests {
         let byName = Dictionary(uniqueKeysWithValues: tools.compactMap { tool in
             tool["name"]?.stringValue.map { ($0, tool) }
         })
-        for name in ["app_details", "download_stats", "update_app", "add_screenshots", "remove_screenshot", "save_screenshots",
+        for name in ["app_details", "download_stats", "store_usage", "update_app", "add_screenshots", "remove_screenshot", "save_screenshots",
                      "set_video", "remove_video"] {
             #expect(byName[name] != nil, "\(name) 이 없습니다")
         }

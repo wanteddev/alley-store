@@ -82,6 +82,17 @@ public struct StoreAPI: Sendable {
         )
     }
 
+    /// 스토어 앱 사용 현황 (ADR-0089). 관리자만 받는다.
+    public func storeUsage(days: Int) async throws -> StoreUsageDTO {
+        try await perform(
+            authorized(
+                APIPath.adminClientStats,
+                query: [URLQueryItem(name: APIPath.daysQueryItem, value: String(days))]
+            ),
+            as: StoreUsageDTO.self
+        )
+    }
+
     // MARK: - 앱 상세 (이슈 #70)
 
     /// 앱 하나. 목록과 달리 받아간 횟수와 별점이 채워져 온다.
