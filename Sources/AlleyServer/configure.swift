@@ -71,10 +71,11 @@ public func configure(_ app: Application, config: AppConfig) async throws {
         }
     )
     // 관리자에게 스토어 주간·월간 소식을 보낸다 (ADR-0076, ADR-0081). 한 시간마다 보낼
-    // 때가 됐는지 본다.
+    // 때가 됐는지 본다. 개발자에게 가는 내 앱 주간 리포트도 같은 때에 간다 (ADR-0091).
     app.lifecycle.use(
         PeriodicSweep(name: "스토어 소식", interval: WeeklyDigest.checkInterval) { application in
             await WeeklyDigest.run(on: application)
+            await DeveloperReport.run(on: application)
         }
     )
     // 데이터베이스를 닫기 전에 긴 폴링을 내보낸다. 남겨두면 그것이 닫힌 데이터베이스를
@@ -242,6 +243,8 @@ private func configureMigrations(_ app: Application) {
     app.migrations.add(CreateStoreClients())
     // 새 앱 출시 채널 (ADR-0091).
     app.migrations.add(AddNewAppChannel())
+    // 개발자에게 내 앱 주간 리포트를 보낸다 (ADR-0091).
+    app.migrations.add(AddDeveloperReportPreferenceToUser())
 }
 
 /// 미들웨어 스택.

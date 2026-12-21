@@ -411,6 +411,10 @@ struct MePagesController: RouteCollection, Sendable {
             user.notifyWeeklyDigest = values.weeklyDigest == "on"
             user.notifyMonthlyDigest = values.monthlyDigest == "on"
         }
+        // 내 앱 주간 리포트 칸도 같다. 올릴 수 있는 앱이 없는 사람의 폼에는 이 값이 없다.
+        if try await DeveloperReport.hasApps(user, on: request) {
+            user.notifyDeveloperReport = values.developerReport == "on"
+        }
 
         // **비활성 칸은 폼에서 오지 않는다.** 지금 쓸 수 없는 수단은 회색으로 두는데,
         // 그 값을 "껐다" 로 읽으면 Slack 이 잠깐 안 되는 사이에 저장을 누른 사람의
@@ -438,6 +442,8 @@ struct MePagesController: RouteCollection, Sendable {
                 feedback: user.notifyFeedback,
                 weeklyDigest: user.notifyWeeklyDigest,
                 monthlyDigest: user.notifyMonthlyDigest,
+                developerReport: user.notifyDeveloperReport,
+                hasApps: try await DeveloperReport.hasApps(user, on: request),
                 ways: await PersonalDelivery.all(for: user, on: request),
                 saved: saved
             )
@@ -604,6 +610,10 @@ struct MyNotificationsContext: Encodable {
     var weeklyDigest: Bool
     /// 스토어 월간 소식. 주간과 같이 관리자에게만 그린다 (ADR-0081).
     var monthlyDigest: Bool
+    /// 내 앱 주간 리포트 (ADR-0091).
+    var developerReport: Bool
+    /// 올릴 수 있는 앱이 있나. 없으면 내 앱 주간 리포트 칸을 그리지 않는다.
+    var hasApps: Bool
     /// 받는 방법들. 쓸 수 없는 것도 회색으로 들어 있다.
     var ways: [PersonalDelivery]
     var saved: Bool
@@ -614,6 +624,7 @@ struct NotificationPreferenceValues: Codable {
     var feedback: String?
     var weeklyDigest: String?
     var monthlyDigest: String?
+    var developerReport: String?
     /// 체크박스 여럿이라 값도 여럿 온다. 하나도 안 고르면 오지 않는다.
     var via: [String]?
 }

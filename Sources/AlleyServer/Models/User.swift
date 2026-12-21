@@ -104,6 +104,12 @@ public final class User: Model, @unchecked Sendable {
     @Field(key: "notify_monthly_digest")
     public var notifyMonthlyDigest: Bool
 
+    /// 내 앱 주간 리포트를 받을지 (ADR-0091). **올릴 수 있는 앱이 있는 사람에게만 뜻이 있다.**
+    ///
+    /// 기본은 켜짐이다. 주간 소식과 같은 이유다. 있는 줄 모르면 아무도 켜지 않는다.
+    @Field(key: "notify_developer_report")
+    public var notifyDeveloperReport: Bool
+
     /// 나에게 오는 알림을 무엇으로 받을지. **여럿 고를 수 있다.**
     ///
     /// **개인이 정한다.** Slack 을 안 쓰는 사람이 있고, 봇 토큰을 받지 못한 스토어도
@@ -153,6 +159,7 @@ public final class User: Model, @unchecked Sendable {
         notifyFeedback: Bool = true,
         notifyWeeklyDigest: Bool = true,
         notifyMonthlyDigest: Bool = false,
+        notifyDeveloperReport: Bool = true,
         notifyVia: Set<NotificationChannelKind> = [.slackDirectMessage]
     ) {
         self.id = id
@@ -167,6 +174,7 @@ public final class User: Model, @unchecked Sendable {
         self.notifyFeedback = notifyFeedback
         self.notifyWeeklyDigest = notifyWeeklyDigest
         self.notifyMonthlyDigest = notifyMonthlyDigest
+        self.notifyDeveloperReport = notifyDeveloperReport
         self.notifyViaName = NotificationChannelKind.personal
             .filter(notifyVia.contains)
             .map(\.rawValue)
@@ -472,6 +480,23 @@ public struct AddMonthlyDigestPreferenceToUser: AsyncMigration {
     public func revert(on database: any Database) async throws {
         try await database.schema(User.schema)
             .deleteField("notify_monthly_digest")
+            .update()
+    }
+}
+
+/// 내 앱 주간 리포트를 받을지 정하는 칸 (ADR-0091). 기본은 켜짐이다.
+public struct AddDeveloperReportPreferenceToUser: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: any Database) async throws {
+        try await database.schema(User.schema)
+            .field("notify_developer_report", .bool, .required, .sql(.default(true)))
+            .update()
+    }
+
+    public func revert(on database: any Database) async throws {
+        try await database.schema(User.schema)
+            .deleteField("notify_developer_report")
             .update()
     }
 }

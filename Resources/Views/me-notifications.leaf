@@ -56,6 +56,20 @@
                 </span>
             </label>
 
+            <!-- 올릴 수 있는 앱이 없으면 받을 리포트가 없다. 칸도 그리지 않는다 (ADR-0091). -->
+            #if(hasApps):
+            <label class="choice">
+                <input type="checkbox" name="developerReport" #if(developerReport):checked#endif>
+                <span>
+                    <span class="choice-name">내 앱 주간 리포트</span>
+                    <span class="choice-note">
+                        매주 월요일 아침, 내가 올릴 수 있는 앱의 지난주 설치·업데이트·피드백과
+                        상세를 본 사람 수를 보냅니다. 앱이 여럿이면 한 통에 모읍니다.
+                    </span>
+                </span>
+            </label>
+            #endif
+
             <!-- 스토어 전체 소식이라 관리자에게만 간다 (ADR-0076). 관리자가 아니면 칸도
                  그리지 않는다. 받지 않는 것을 고르게 하면 받는 줄 안다. -->
             #if(page.isAdmin):
