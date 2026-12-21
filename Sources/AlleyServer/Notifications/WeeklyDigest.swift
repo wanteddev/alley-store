@@ -296,6 +296,19 @@ enum WeeklyDigest {
         }
     }
 
+    /// 그 이름을 누가 이미 차지했는가. 읽지 못하면 아니라고 본다. 차지할 때 다시 가려진다.
+    static func isClaimed(_ key: String, on database: any Database, logger: Logger) async -> Bool {
+        guard let sql = database as? any SQLDatabase else { return false }
+        do {
+            return try await !sql.raw(
+                "SELECT week FROM \(ident: CreateWeeklyDigestRun.schema) WHERE week = \(bind: key)"
+            ).all().isEmpty
+        } catch {
+            logger.error("소식을 보낸 기간을 읽지 못했습니다 [\(key)]: \(error)")
+            return false
+        }
+    }
+
     /// 차지한 것을 내려놓는다. 못 내려놓으면 그 기간은 보내지 않은 채로 남는다.
     static func unclaim(_ key: String, on database: any Database, logger: Logger) async {
         guard let sql = database as? any SQLDatabase else { return }

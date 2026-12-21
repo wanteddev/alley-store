@@ -39,6 +39,11 @@ enum DeveloperReport {
         let logger = application.logger
         let base = application.alleyConfig.publicBaseURL.trimmingSuffix("/")
 
+        // 지난 차례에 남은 사람 없이 끝났으면 이번 주는 다 했다. 보낼 창(하루) 동안 매시간
+        // 모두를 다시 모으지 않는다.
+        let doneKey = "developer:\(period.key):done"
+        guard !(await WeeklyDigest.isClaimed(doneKey, on: database, logger: logger)) else { return }
+
         let week: Week
         let recipients: [(User, [UUID])]
         do {
@@ -54,6 +59,8 @@ enum DeveloperReport {
             database: database, channels: application.notificationChannels, logger: logger
         )
         var delivered = 0
+        var unreachable = 0
+        var retrying = false
         for (person, appIDs) in recipients {
             guard let personID = person.id,
                   let message = compose(Report(
@@ -65,15 +72,27 @@ enum DeveloperReport {
             else { continue }
             let key = "developer:\(period.key):\(personID.uuidString)"
             guard await WeeklyDigest.claim(key, on: database, logger: logger) else { continue }
-            if await notifier.notify(person: person, message: message) {
+            switch await notifier.reach(person: person, message: message) {
+            case .delivered:
                 delivered += 1
-            } else {
+            case .unreachable:
+                // 보낼 수단이 없거나 Slack 계정을 찾지 못했다. 매시간 다시 해도 답이 같으니
+                // 차지한 채로 둔다. 이번 주 리포트는 이 사람에게 가지 않는다.
+                unreachable += 1
+            case .failed:
                 // 닿지 않았으면 내려놓는다. 다음 시간에 다시 해본다(보낼 때부터 하루 안에서만).
                 await WeeklyDigest.unclaim(key, on: database, logger: logger)
+                retrying = true
             }
         }
-        if delivered > 0 {
-            logger.notice("내 앱 주간 리포트 [\(period.label), 받은 사람 \(delivered)명]")
+        if retrying {
+            // 다른 서버가 먼저 다 했다고 적었어도 이 사람이 남았다. 다음 시간에 다시 모은다.
+            await WeeklyDigest.unclaim(doneKey, on: database, logger: logger)
+        } else {
+            _ = await WeeklyDigest.claim(doneKey, on: database, logger: logger)
+        }
+        if delivered > 0 || unreachable > 0 {
+            logger.notice("내 앱 주간 리포트 [\(period.label), 받은 사람 \(delivered)명, 닿을 길이 없는 사람 \(unreachable)명]")
         }
     }
 
@@ -177,13 +196,19 @@ enum DeveloperReport {
         }
 
         // 상세를 본 사람은 기기로 센다 (ADR-0089). 로그인하지 않고 본 기기도 사람이다.
+        // 그 앱의 소유자와 멤버가 로그인해 본 것은 뺀다. 자기 앱을 들여다본 것을 "보고 받지
+        // 않았다" 로 셀 수 없다.
         struct ViewRow: Decodable { var app_id: UUID; var viewers: Int }
         for row in try await sql.raw(
             """
-            SELECT app_id, COUNT(DISTINCT device_id) AS viewers FROM store_client_events
-            WHERE kind = \(bind: ClientEventDTO.Kind.appViewed.rawValue) AND app_id IS NOT NULL
-              AND created_at >= \(bind: period.start) AND created_at < \(bind: period.end)
-            GROUP BY app_id
+            SELECT e.app_id, COUNT(DISTINCT e.device_id) AS viewers
+            FROM store_client_events e JOIN apps a ON a.id = e.app_id
+            WHERE e.kind = \(bind: ClientEventDTO.Kind.appViewed.rawValue)
+              AND e.created_at >= \(bind: period.start) AND e.created_at < \(bind: period.end)
+              AND (e.user_id IS NULL OR (e.user_id <> a.owner_id AND NOT EXISTS (
+                SELECT 1 FROM app_members m WHERE m.app_id = e.app_id AND m.user_id = e.user_id
+              )))
+            GROUP BY e.app_id
             """
         ).all(decoding: ViewRow.self) {
             apps[row.app_id]?.viewers = row.viewers

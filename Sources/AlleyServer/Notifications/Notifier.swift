@@ -240,12 +240,27 @@ public struct Notifier: Sendable {
     /// 적 없는데 보냈다고 적으면 그 사람은 영영 못 듣는다 (`UserTokenExpiryNotice`).
     @discardableResult
     public func notify(person user: User, message: NotificationMessage) async -> Bool {
+        await reach(person: user, message: message) == .delivered
+    }
+
+    /// 사람에게 보낸 결과. 다시 보낼지 정해야 하는 쪽이 본다 (`DeveloperReport`).
+    public enum PersonDelivery: Sendable, Equatable {
+        case delivered
+        /// 다시 보내도 닿지 않는다. 보낼 채널이 없거나, 그 이메일로 Slack 계정을 찾지 못했다.
+        case unreachable
+        /// 이번에는 실패했다. 다음에 다시 보내면 닿을 수 있다.
+        case failed
+    }
+
+    /// `notify(person:)` 와 같이 보내되, 실패했으면 다시 보내 볼 만한지 가려 준다.
+    public func reach(person user: User, message: NotificationMessage) async -> PersonDelivery {
         let usable = personalChannels(for: user)
         guard !usable.isEmpty else {
             logger.debug("사람에게 보내는 알림 채널이 없어 건너뜁니다 [\(user.email)]")
-            return false
+            return .unreachable
         }
         var delivered = false
+        var retryable = false
         for channel in usable {
             do {
                 // Slack DM 도 메일도 받는 사람을 계정 이메일로 찾는다. DM 은 그 주소로
@@ -256,9 +271,12 @@ public struct Notifier: Sendable {
                 // **여기서 던지지 않는다.** 이 알림은 서명 실패를 기록하는 흐름 안에서
                 // 불린다. 알림이 실패했다고 그 기록까지 되돌리면 잡이 멈춘 채로 남는다.
                 logger.warning("알림을 보내지 못했습니다 [받는 사람: \(user.email), 이유: \(error)]")
+                if case SlackDirectMessageChannel.ChannelError.noSuchUser = error { continue }
+                retryable = true
             }
         }
-        return delivered
+        if delivered { return .delivered }
+        return retryable ? .failed : .unreachable
     }
 
     /// 메일로만 보낸다. 받는 사람이 고른 수단을 보지 않는다.

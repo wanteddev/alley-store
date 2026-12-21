@@ -176,6 +176,17 @@ struct DeveloperReportTests {
                 """
             ).run()
         }
+        // 소유자와 멤버가 로그인해 자기 앱을 본 것은 세지 않는다.
+        for person in [owner, member] {
+            try await sql.raw(
+                """
+                INSERT INTO store_client_events (id, device_id, user_id, kind, app_id, created_at)
+                VALUES (\(bind: UUID()), \(bind: UUID()), \(bind: try person.requireID()),
+                        \(bind: ClientEventDTO.Kind.appViewed.rawValue), \(bind: clipID),
+                        \(bind: Self.at(2026, 12, 18, 9)))
+                """
+            ).run()
+        }
 
         for (index, (rating, text, when)) in [
             (5, "정말 좋아요\n최고", Self.at(2026, 12, 15, 12)),
@@ -317,6 +328,34 @@ struct DeveloperReportTests {
         }
     }
 
+    /// Slack 계정이 없는 사람에게 매시간 다시 보내 봐야 답이 같다.
+    @Test("다시 보내도 닿지 않는 사람은 차지한 채 두고 다시 보내지 않는다")
+    func keepsUnreachableClaimed() async throws {
+        try await withMigratedApp { app in
+            let fixture = try await seed(on: app)
+            let sql = try #require(app.db as? any SQLDatabase)
+            let week = try #require(WeeklyDigest.dueWeek(at: Self.monday, in: Self.seoul))
+
+            let dm = NoSlackAccountChannel(missing: ["kim@example.com"])
+            await DeveloperReport.run(
+                on: app, now: Self.monday, timeZone: Self.seoul,
+                notifier: Notifier(database: app.db, channels: [dm], logger: app.logger)
+            )
+            #expect(dm.recorded.endpoints == ["dev@example.com"])
+            let key = "developer:\(week.key):\(try fixture.member.requireID().uuidString)"
+            #expect(await WeeklyDigest.isClaimed(key, on: app.db, logger: app.logger))
+
+            // 한 사람의 기록을 지워도 이번 주가 다 끝났다는 표시가 있으면 다시 모으지 않는다.
+            try await sql.raw("DELETE FROM weekly_digests WHERE week = \(bind: key)").run()
+            let later = RecordingChannel(kind: .slackDirectMessage)
+            await DeveloperReport.run(
+                on: app, now: Self.monday.addingTimeInterval(3600), timeZone: Self.seoul,
+                notifier: Notifier(database: app.db, channels: [later], logger: app.logger)
+            )
+            #expect(later.messages.isEmpty)
+        }
+    }
+
     // MARK: - 설정
 
     @Test("올릴 수 있는 앱이 있는 사람만 내 알림에서 리포트 칸을 본다")
@@ -359,5 +398,19 @@ struct DeveloperReportTests {
             #expect(try await User.find(try owner.requireID(), on: app.db)?.notifyDeveloperReport == false)
             #expect(try await User.find(try plain.requireID(), on: app.db)?.notifyDeveloperReport == true)
         }
+    }
+}
+
+/// 정해 둔 이메일은 Slack 계정이 없는 것처럼 실패하고, 나머지는 받는다.
+private struct NoSlackAccountChannel: NotificationChannel {
+    let kind: NotificationChannelKind = .slackDirectMessage
+    let missing: Set<String>
+    let recorded = RecordingChannel(kind: .slackDirectMessage)
+
+    func send(_ message: NotificationMessage, to endpoint: String) async throws {
+        if missing.contains(endpoint) {
+            throw SlackDirectMessageChannel.ChannelError.noSuchUser(email: endpoint)
+        }
+        try await recorded.send(message, to: endpoint)
     }
 }
