@@ -227,6 +227,8 @@ final class StoreModel {
         var probe = StoreClient(server: server)
         do {
             let meta = try await probe.meta()
+            // 백그라운드 확인이 로그인이 풀렸다고 알릴 때 쓴다 (ADR-0088).
+            UpdatePreferences.rememberStoreName(meta.storeName)
             probe.token = credentials.token(for: server)
             client = probe
 
@@ -366,6 +368,8 @@ final class StoreModel {
                 .map { Self.resolvingIcon($0, against: client.server) }
                 .sorted { $0.name < $1.name }
             installed = scanned
+            // 창에서 본 앱은 백그라운드 확인이 새 앱으로 알리지 않는다 (ADR-0088).
+            UpdatePreferences.markSeen(apps)
             markConnectionRestored()
         } catch StoreClient.ClientError.unauthorized {
             signOut()

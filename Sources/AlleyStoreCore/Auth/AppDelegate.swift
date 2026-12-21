@@ -100,16 +100,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// 백그라운드 확인이 띄운 업데이트 알림을 받는다 (이슈 #74).
+/// 백그라운드 확인이 띄운 알림을 받는다 (이슈 #74, ADR-0088).
 ///
 /// 누르면 앱이 켜지고, 켜질 때 하던 확인과 업데이트가 그대로 돈다
-/// (`CatalogView` 의 `checkForUpdatesNow`). 여기서는 창이 보이게만 한다. 앱이 떠 있는데 창을
-/// 닫아둔 채 알림을 누르면 아무것도 보이지 않는다.
+/// (`CatalogView` 의 `checkForUpdatesNow`). 로그인이 풀렸으면 로그인 화면이 보인다. 여기서는
+/// 창이 보이게만 한다. 앱이 떠 있는데 창을 닫아둔 채 알림을 누르면 아무것도 보이지 않는다.
+///
+/// 새 앱 하나를 알린 것이면 그 앱 화면을 연다. 공유 링크와 같은 길로 넘긴다
+/// (`AppLinkInbox`). 목록이 아직 없으면 생길 때 연다.
 extension AppDelegate: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
+        let appID = (response.notification.request.content.userInfo["appID"] as? String).flatMap(UUID.init)
+        if let appID {
+            await MainActor.run { AppLinkInbox.shared.receive(appID) }
+        }
         await Self.showWindowIfNone()
     }
 }

@@ -21,8 +21,12 @@ enum UpdatePreferences {
         store.object(forKey: appsKey) as? Bool ?? defaultValue
     }
 
-    /// 스토어 앱이 꺼져 있어도 업데이트를 확인해 알릴지 (이슈 #74). 계정 메뉴의
-    /// "업데이트 알림" 이 이 값이다. 기본으로 켠다. 메뉴의 `@AppStorage` 기본값도 같아야 한다.
+    /// 스토어 앱이 꺼져 있어도 확인해 알릴지 (이슈 #74, ADR-0088). 업데이트, 새 앱, 로그인이
+    /// 풀린 것을 모두 이 값 하나로 켜고 끈다. 계정 메뉴의 "새 앱 출시 및 앱 업데이트 알림" 이
+    /// 이 값이다. 로그인이 풀렸다는 알림은 이름에 없지만 같은 값을 따른다. 기본으로 켠다.
+    /// 메뉴의 `@AppStorage` 기본값도 같아야 한다.
+    ///
+    /// 키 이름은 업데이트만 알리던 때의 것이다. 바꾸면 이미 끈 사람의 설정이 풀린다.
     static let backgroundKey = "backgroundUpdateCheck"
 
     static func checksInBackground(_ store: UserDefaults = .standard) -> Bool {
@@ -38,6 +42,52 @@ enum UpdatePreferences {
 
     static func rememberNotified(_ notified: [String: String], _ store: UserDefaults = .standard) {
         store.set(notified, forKey: notifiedKey)
+    }
+
+    /// 이 사람이 이미 아는 앱. 앱 ID 문자열들 (`NewAppsNotice`).
+    ///
+    /// 키가 없으면 nil 이다. "아직 아무것도 기억하지 않았다" 와 "본 앱이 없다" 는 다르다.
+    /// 앞의 것이면 알리지 않고 기억부터 한다.
+    static let seenAppsKey = "seenApps"
+
+    static func seenApps(_ store: UserDefaults = .standard) -> Set<String>? {
+        (store.array(forKey: seenAppsKey) as? [String]).map(Set.init)
+    }
+
+    static func rememberSeen(_ ids: Set<String>, _ store: UserDefaults = .standard) {
+        store.set(ids.sorted(), forKey: seenAppsKey)
+    }
+
+    /// 스토어 앱 창에서 목록을 받았을 때 부른다. 창에서 이미 본 앱을 새 앱으로 알리지 않는다.
+    /// 출시본이 없는 앱은 넣지 않는다. 출시되면 새 앱이다.
+    static func markSeen(_ apps: [AppDTO], _ store: UserDefaults = .standard) {
+        let released = apps.filter { $0.latestReleasedVersion != nil }.map(\.id.uuidString)
+        rememberSeen((seenApps(store) ?? []).union(released), store)
+    }
+
+    /// 로그인이 풀렸다고 이미 알린 토큰의 지문 (`SignedOutNotice`).
+    static let signedOutNoticeKey = "notifiedSignedOutToken"
+
+    static func notifiedSignedOut(_ store: UserDefaults = .standard) -> String? {
+        store.string(forKey: signedOutNoticeKey)
+    }
+
+    static func rememberSignedOut(_ fingerprint: String, _ store: UserDefaults = .standard) {
+        store.set(fingerprint, forKey: signedOutNoticeKey)
+    }
+
+    /// 서버가 알려준 스토어 이름. 스토어 앱이 `/meta` 를 받을 때 남긴다.
+    ///
+    /// 조직마다 이름이 다르다. 백그라운드 확인은 로그인이 풀렸을 때도 이름을 써야 하는데,
+    /// 그때 서버에 다시 묻지 않으려고 남겨둔다.
+    static let storeNameKey = "storeName"
+
+    static func storeName(_ store: UserDefaults = .standard) -> String? {
+        store.string(forKey: storeNameKey)
+    }
+
+    static func rememberStoreName(_ name: String, _ store: UserDefaults = .standard) {
+        store.set(name, forKey: storeNameKey)
     }
 
     /// 실행 중이라 물어본 업데이트. 번들 ID → 물어본 출시본의 버전 ID (ADR-0074).

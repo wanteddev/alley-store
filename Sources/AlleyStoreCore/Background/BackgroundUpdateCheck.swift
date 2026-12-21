@@ -11,6 +11,8 @@ import UserNotifications
 /// LaunchAgent 가 4시간마다 같은 실행 파일을 `--check-updates` 로 띄우고, 그 실행은 창을
 /// 열지 않고 이 타입의 `runAndExit()` 만 돌고 끝난다 (`main.swift`).
 ///
+/// 같은 자리에서 세션 토큰을 갱신하고, 새 앱과 로그인이 풀린 것도 알린다 (ADR-0088).
+///
 /// **알리기만 한다.** 받는 것은 사람이 알림을 눌러 스토어 앱을 연 뒤, 열 때 하던 그대로
 /// 한다. 창 없는 프로세스가 실행 중인 앱을 건드리면 사람이 모르는 사이에 앱이 바뀐다.
 public enum BackgroundUpdateCheck {
@@ -23,6 +25,10 @@ public enum BackgroundUpdateCheck {
     /// 알림 센터에서 이 알림을 가리키는 이름. 새 알림이 앞의 것을 갈아끼운다. 업데이트
     /// 수가 바뀔 때마다 알림이 쌓이면 무엇이 지금 것인지 알 수 없다.
     static let notificationID = "update-check"
+    /// 새 앱 알림. 업데이트 알림과 따로 둔다. 같은 이름이면 하나가 다른 하나를 지운다.
+    static let newAppsNotificationID = "new-apps"
+    /// 로그인이 풀렸다는 알림.
+    static let signedOutNotificationID = "signed-out"
 
     /// 창 없이 띄워졌는가.
     public static var isRequested: Bool {
@@ -58,29 +64,57 @@ public enum BackgroundUpdateCheck {
         }
 
         var client = StoreClient(server: server)
-        client.token = token
+        client.token = await renewedIfDue(token, client: client, credentials: credentials) ?? token
         let apps: [AppDTO]
         do {
             apps = try await client.apps()
         } catch StoreClient.ClientError.unauthorized {
-            // 토큰이 만료됐다(ADR-0069). 여기서 지우거나 갱신하지 않는다. 스토어 앱을 열면
-            // 그쪽이 로그인 화면으로 보낸다. 창 없는 프로세스가 로그아웃시키면 사람은 이유를
-            // 모른다.
-            log.notice("토큰이 만료돼 건너뜁니다")
+            // 토큰이 만료됐다(ADR-0069). 여기서 지우지 않는다. 스토어 앱을 열면 그쪽이 로그인
+            // 화면으로 보낸다. 창 없는 프로세스가 로그아웃시키면 사람은 이유를 모른다.
+            // 대신 한 번 알린다. 알리지 않으면 업데이트 알림이 끊긴 것도 모른다 (ADR-0088).
+            log.notice("토큰이 만료됐습니다")
+            await noticeSignedOut(token: client.token ?? token)
             return
         } catch {
             log.notice("서버에 묻지 못했습니다 [\(error.localizedDescription, privacy: .public)]")
             return
         }
 
-        let pending = UpdateNotice.pending(
-            in: apps,
-            installed: InstalledApps.scan(),
-            isSelf: { app in
-                if let flag = app.isStoreApp { return flag }
-                return app.bundleID == Bundle.main.bundleIdentifier
-            }
-        )
+        let installed = InstalledApps.scan()
+        let isSelf: (AppDTO) -> Bool = { app in
+            if let flag = app.isStoreApp { return flag }
+            return app.bundleID == Bundle.main.bundleIdentifier
+        }
+        await noticeUpdates(in: apps, installed: installed, isSelf: isSelf)
+        await noticeNewApps(in: apps, installed: installed, isSelf: isSelf)
+    }
+
+    /// 수명의 절반이 지난 토큰을 갱신하고 키체인에 넣는다 (ADR-0088). 갱신하지 않았으면 nil.
+    ///
+    /// 스토어 앱 창에서만 갱신하면 7일 안에 한 번도 열지 않은 사람은 로그아웃된다. 이
+    /// 확인은 4시간마다 돌므로 여기서도 갱신한다. **실패하면 지금 토큰으로 계속한다.** 아직
+    /// 유효하다. 로그인한 지 오래됐거나(403) 예전 서버(404)여도, 연결이 끊겨도 같다
+    /// (`StoreModel.renewSessionIfDue` 와 같은 원칙). 스토어 앱이 떠 있으면 여기까지 오지
+    /// 않으므로 둘이 같은 토큰을 두고 다투지 않는다.
+    private static func renewedIfDue(_ token: String, client: StoreClient, credentials: Credentials) async -> String? {
+        guard SessionRenewal.isDue(token) else { return nil }
+        do {
+            let renewed = try await client.renewSession()
+            credentials.setToken(renewed.token, for: client.server)
+            log.notice("세션을 갱신했습니다")
+            return renewed.token
+        } catch {
+            log.notice("세션을 갱신하지 못해 지금 토큰으로 계속합니다 [\(error.localizedDescription, privacy: .public)]")
+            return nil
+        }
+    }
+
+    private static func noticeUpdates(
+        in apps: [AppDTO],
+        installed: [String: InstalledApp],
+        isSelf: (AppDTO) -> Bool
+    ) async {
+        let pending = UpdateNotice.pending(in: apps, installed: installed, isSelf: isSelf)
         let (notice, remember) = UpdateNotice.plan(
             pending: pending,
             notified: UpdatePreferences.notifiedUpdates()
@@ -92,8 +126,51 @@ public enum BackgroundUpdateCheck {
             return
         }
         // 보내지 못했으면 기억하지 않는다. 기억하면 다음 차례에 "이미 알렸다" 로 넘어간다.
-        if await post(notice) {
+        if await post(title: notice.title, body: notice.body, id: notificationID, kind: "updates") {
             UpdatePreferences.rememberNotified(remember)
+        }
+    }
+
+    private static func noticeNewApps(
+        in apps: [AppDTO],
+        installed: [String: InstalledApp],
+        isSelf: (AppDTO) -> Bool
+    ) async {
+        let (notice, remember) = NewAppsNotice.plan(
+            apps: apps,
+            installed: installed,
+            isSelf: isSelf,
+            seen: UpdatePreferences.seenApps()
+        )
+        log.notice("새 앱 알림 \(notice == nil ? "없음" : "있음", privacy: .public)")
+
+        guard let notice else {
+            UpdatePreferences.rememberSeen(remember)
+            return
+        }
+        var userInfo: [String: String] = [:]
+        if let appID = notice.appID { userInfo["appID"] = appID.uuidString }
+        if await post(title: notice.title, body: notice.body, id: newAppsNotificationID, kind: "newApps", userInfo: userInfo) {
+            UpdatePreferences.rememberSeen(remember)
+        }
+    }
+
+    private static func noticeSignedOut(token: String) async {
+        guard SignedOutNotice.shouldNotify(token: token, notified: UpdatePreferences.notifiedSignedOut()) else {
+            return
+        }
+        // 스토어 앱을 이 기능이 생긴 뒤로 한 번도 열지 않았으면 이름이 남아 있지 않다. 그때는
+        // 번들 이름을 쓴다. 대개 스토어 이름과 같다.
+        var storeName = UpdatePreferences.storeName()
+            ?? FileManager.default.displayName(atPath: Bundle.main.bundlePath)
+        if storeName.hasSuffix(".app") { storeName = String(storeName.dropLast(4)) }
+        if await post(
+            title: SignedOutNotice.title(storeName: storeName),
+            body: SignedOutNotice.body,
+            id: signedOutNotificationID,
+            kind: "signedOut"
+        ) {
+            UpdatePreferences.rememberSignedOut(SignedOutNotice.fingerprint(of: token))
         }
     }
 
@@ -104,7 +181,14 @@ public enum BackgroundUpdateCheck {
             .contains { $0.processIdentifier != me }
     }
 
-    private static func post(_ notice: UpdateNotice) async -> Bool {
+    /// `kind` 는 알림 종류다 (`updates`, `newApps`, `signedOut`). 누른 쪽이 알림을 가릴 때 쓴다.
+    private static func post(
+        title: String,
+        body: String,
+        id: String,
+        kind: String,
+        userInfo: [String: String] = [:]
+    ) async -> Bool {
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
@@ -114,11 +198,12 @@ public enum BackgroundUpdateCheck {
             return false
         }
         let content = UNMutableNotificationContent()
-        content.title = notice.title
-        content.body = notice.body
+        content.title = title
+        content.body = body
         content.sound = .default
+        content.userInfo = userInfo.merging(["kind": kind]) { current, _ in current }
         do {
-            try await center.add(UNNotificationRequest(identifier: notificationID, content: content, trigger: nil))
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
             return true
         } catch {
             log.error("알림을 보내지 못했습니다 [\(error.localizedDescription, privacy: .public)]")
@@ -157,8 +242,11 @@ public enum BackgroundUpdateCheck {
         }
     }
 
-    /// 스토어 앱을 열었으면 띄워둔 알림은 낡은 것이다. 열면서 확인을 다시 하니 걷는다.
+    /// 스토어 앱을 열었으면 띄워둔 알림은 낡은 것이다. 열면서 확인을 다시 하고, 목록에서
+    /// 새 앱도 보이고, 로그인이 풀렸으면 로그인 화면이 보이니 걷는다.
     static func clearDeliveredNotice() {
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationID])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(
+            withIdentifiers: [notificationID, newAppsNotificationID, signedOutNotificationID]
+        )
     }
 }
