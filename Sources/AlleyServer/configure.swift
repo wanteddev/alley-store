@@ -238,6 +238,8 @@ private func configureMigrations(_ app: Application) {
     app.migrations.add(AddVersionProfileEntitlements())
     // 받아간 기록을 신규 설치와 업데이트로 가른다 (이슈 #94, ADR-0086).
     app.migrations.add(AddDownloadKind())
+    // 스토어 앱 사용 지표 (ADR-0089).
+    app.migrations.add(CreateStoreClients())
 }
 
 /// 미들웨어 스택.
@@ -258,6 +260,8 @@ private func configureMiddleware(_ app: Application, config: AppConfig) {
         )
     )
     app.middleware.use(ConsoleErrorMiddleware())
+    // 스토어 앱 기기 머리글을 남긴다 (ADR-0089). 인증보다 바깥이어야 401 도 남는다.
+    app.middleware.use(StoreClientTracker())
     // 사람 토큰으로 온 요청을 그 사람으로 인증한다 (ADR-0060). 전역에 두는 이유는
     // `UserTokenAuthenticator` 에 적었다.
     app.middleware.use(UserTokenAuthenticator())

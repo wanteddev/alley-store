@@ -54,6 +54,8 @@ enum UserTokenScope {
         // 다운로드 현황 (ADR-0087). 읽기만 하고, 관리자가 아니면 컨트롤러가 403 으로 막는다.
         // 관리자 경로 중 이것 하나만 연다. 설정·역할·워커는 열지 않는다.
         Rule(method: .GET, pattern: ["api", "v1", "admin", "stats", "downloads"]),
+        // 스토어 앱 사용 현황 (ADR-0089). 다운로드 현황과 같은 까닭으로 읽기 하나만 연다.
+        Rule(method: .GET, pattern: ["api", "v1", "admin", "stats", "clients"]),
     ]
 
     /// 이 메서드와 경로가 열려 있나.

@@ -36,6 +36,8 @@ func routes(_ app: Application) throws {
     try app.register(collection: AppIconController())
     try app.register(collection: AppScreenshotController())
     try app.register(collection: AppVideoController())
+    // 스토어 앱 행동 이벤트 (ADR-0089). 로그인 없이도 받는다.
+    try app.register(collection: ClientEventController())
 
     // 브랜딩 이미지. 로그인 전에도 보여야 해서 인증 밖에 둔다.
     try app.register(collection: BrandingController())
