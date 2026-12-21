@@ -35,14 +35,27 @@ struct NewAppsNotice: Equatable {
     ) -> (notice: NewAppsNotice?, remember: Set<String>) {
         let released = apps.filter { $0.latestReleasedVersion != nil }
         let remember = (seen ?? []).union(released.map(\.id.uuidString))
-        guard let seen else { return (nil, remember) }
+        let fresh = fresh(apps: apps, installed: installed, isSelf: isSelf, seen: seen)
+        return (notice(for: fresh), remember)
+    }
 
-        let fresh = released
+    /// 아직 모르는 출시 앱. 이름순이다. 기억이 아예 없으면 없다고 본다 (위 `plan` 참조).
+    ///
+    /// 메뉴 막대 패널의 "새 앱" 도 이것으로 고른다 (ADR-0090). 알림과 패널이 다른 앱을 새 앱이라
+    /// 하면 사람은 어느 쪽을 믿을지 모른다.
+    static func fresh(
+        apps: [AppDTO],
+        installed: [String: InstalledApp],
+        isSelf: (AppDTO) -> Bool,
+        seen: Set<String>?
+    ) -> [AppDTO] {
+        guard let seen else { return [] }
+        return apps
             .filter { app in
-                !seen.contains(app.id.uuidString) && !isSelf(app) && installed[app.bundleID] == nil
+                app.latestReleasedVersion != nil && !seen.contains(app.id.uuidString)
+                    && !isSelf(app) && installed[app.bundleID] == nil
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return (notice(for: fresh), remember)
     }
 
     /// 알림 문구. 하나면 그 앱 이름과 소개를, 여럿이면 이름을 적는다.

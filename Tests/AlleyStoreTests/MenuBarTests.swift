@@ -1,0 +1,171 @@
+import AlleyShared
+import AppKit
+import Foundation
+import ServiceManagement
+import Testing
+
+@testable import AlleyStoreCore
+
+/// 메뉴 막대 아이콘과 패널이 보여줄 것 (ADR-0090).
+@Suite("메뉴 막대 표시")
+struct MenuBarStatusTests {
+    @Test("업데이트와 새 앱을 더해 배지로 단다. 없으면 달지 않는다")
+    func badgeCounts() {
+        #expect(MenuBarStatus.badge(isSignedOut: false, updates: 2, newApps: 1) == .count(3))
+        #expect(MenuBarStatus.badge(isSignedOut: false, updates: 0, newApps: 1) == .count(1))
+        #expect(MenuBarStatus.badge(isSignedOut: false, updates: 0, newApps: 0) == MenuBarStatus.Badge.none)
+    }
+
+    @Test("로그인이 풀렸으면 수 대신 점이다")
+    func badgeSignedOut() {
+        #expect(MenuBarStatus.badge(isSignedOut: true, updates: 2, newApps: 1) == .signedOut)
+        #expect(MenuBarStatus.badge(isSignedOut: true, updates: 0, newApps: 0) == .signedOut)
+    }
+
+    @Test("요약은 있는 쪽만 적는다")
+    func summary() {
+        #expect(MenuBarStatus.summary(updates: 2, newApps: 1) == "업데이트 2 · 새 앱 1")
+        #expect(MenuBarStatus.summary(updates: 2, newApps: 0) == "업데이트 2")
+        #expect(MenuBarStatus.summary(updates: 0, newApps: 1) == "새 앱 1")
+        #expect(MenuBarStatus.summary(updates: 0, newApps: 0) == "")
+    }
+
+    @Test("버전 줄은 깔린 것에서 새것으로, 실행 중이면 덧붙인다")
+    func versionLine() {
+        #expect(MenuBarStatus.versionLine(installed: "1.2.0", released: "1.3.0", isRunning: false) == "1.2.0 → 1.3.0")
+        #expect(MenuBarStatus.versionLine(installed: "1.2.0", released: "1.3.0", isRunning: true) == "1.2.0 → 1.3.0 · 실행 중")
+        #expect(MenuBarStatus.versionLine(installed: nil, released: "1.3.0", isRunning: false) == "1.3.0")
+    }
+
+    @Test("마지막 확인 시각을 분, 시간, 일로 적는다")
+    func checkedText() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(MenuBarStatus.checkedText(nil, now: now) == nil)
+        #expect(MenuBarStatus.checkedText(now.addingTimeInterval(-30), now: now) == "방금 확인함")
+        #expect(MenuBarStatus.checkedText(now.addingTimeInterval(-5 * 60), now: now) == "5분 전에 확인함")
+        #expect(MenuBarStatus.checkedText(now.addingTimeInterval(-59 * 60), now: now) == "59분 전에 확인함")
+        #expect(MenuBarStatus.checkedText(now.addingTimeInterval(-2 * 3600), now: now) == "2시간 전에 확인함")
+        #expect(MenuBarStatus.checkedText(now.addingTimeInterval(-3 * 86400), now: now) == "3일 전에 확인함")
+        // 시계가 뒤로 가도 음수를 적지 않는다.
+        #expect(MenuBarStatus.checkedText(now.addingTimeInterval(120), now: now) == "방금 확인함")
+    }
+}
+
+/// Dock, 로그인 항목, 로그인할 때 뜬 것의 판단 (ADR-0090).
+@Suite("메뉴 막대 상주")
+struct MenuBarPresenceTests {
+    @Test("메뉴 막대에 두는 동안 창이 없을 때만 Dock 에서 뺀다")
+    func activationPolicy() {
+        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: true, hasWindow: false) == .accessory)
+        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: true, hasWindow: true) == .regular)
+        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: false, hasWindow: false) == .regular)
+        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: false, hasWindow: true) == .regular)
+    }
+
+    @Test("켜면 등록하고 끄면 내린다. 이미 그 상태면 아무것도 하지 않는다")
+    func loginItemTransitions() {
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .notRegistered) == .register)
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .notFound) == .register)
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .enabled) == .none)
+        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .enabled) == .unregister)
+        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .notRegistered) == .none)
+        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .notFound) == .none)
+    }
+
+    /// 사람이 시스템 설정에서 끈 것을 앱이 켤 때마다 되살리지 않는다.
+    @Test("시스템 설정에서 끈 로그인 항목은 다시 넣지 않고, 끄면 내린다")
+    func loginItemRequiresApproval() {
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .requiresApproval) == .none)
+        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .requiresApproval) == .unregister)
+    }
+
+    private func openEvent(loginItem: Bool) -> NSAppleEventDescriptor {
+        let event = NSAppleEventDescriptor.appleEvent(
+            withEventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEOpenApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        if loginItem {
+            event.setParam(
+                NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsLogInItem)),
+                forKeyword: AEKeyword(keyAEPropData)
+            )
+        }
+        return event
+    }
+
+    @Test("로그인 항목 표시가 실린 열기 이벤트만 로그인할 때 뜬 것이다")
+    func loginItemLaunch() {
+        #expect(MenuBarPresence.isLoginItemLaunch(openEvent(loginItem: true)))
+        #expect(!MenuBarPresence.isLoginItemLaunch(openEvent(loginItem: false)))
+        #expect(!MenuBarPresence.isLoginItemLaunch(nil))
+    }
+
+    @Test("다른 이벤트에 같은 표시가 있어도 로그인할 때 뜬 것이 아니다")
+    func otherEventIsNotLoginLaunch() {
+        let reopen = NSAppleEventDescriptor.appleEvent(
+            withEventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEReopenApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        reopen.setParam(
+            NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsLogInItem)),
+            forKeyword: AEKeyword(keyAEPropData)
+        )
+        #expect(!MenuBarPresence.isLoginItemLaunch(reopen))
+    }
+}
+
+/// 패널의 "새 앱" 은 새 앱 알림과 같은 기준으로 고른다 (`NewAppsNotice.fresh`).
+@Suite("패널의 새 앱")
+struct MenuBarNewAppsTests {
+    private func app(_ name: String, released: Bool = true, isStoreApp: Bool? = nil) -> AppDTO {
+        let id = UUID()
+        return AppDTO(
+            id: id, bundleID: "com.example.\(name.lowercased())",
+            name: name, summary: nil,
+            ownerID: UUID(),
+            latestReleasedVersion: released
+                ? VersionDTO(
+                    id: UUID(), appID: id, shortVersion: "1.0.0", buildNumber: 1,
+                    state: .released, createdAt: Date()
+                )
+                : nil,
+            isStoreApp: isStoreApp,
+            createdAt: Date(), updatedAt: Date()
+        )
+    }
+
+    private func fresh(
+        _ apps: [AppDTO], installed: [String: InstalledApp] = [:], seen: Set<String>?
+    ) -> [String] {
+        NewAppsNotice.fresh(apps: apps, installed: installed, isSelf: { $0.isStoreApp == true }, seen: seen)
+            .map(\.name)
+    }
+
+    @Test("본 앱 기억이 없으면 새 앱도 없다")
+    func noMemory() {
+        #expect(fresh([app("Notes")], seen: nil).isEmpty)
+    }
+
+    @Test("모르는 출시 앱만 이름순으로 고른다")
+    func picksUnseen() {
+        let known = app("Known")
+        let apps = [app("Zeta"), known, app("Alpha"), app("Draft", released: false), app("Store", isStoreApp: true)]
+        #expect(fresh(apps, seen: [known.id.uuidString]) == ["Alpha", "Zeta"])
+    }
+
+    @Test("깔려 있는 앱은 새 앱이 아니다")
+    func skipsInstalled() {
+        let installedApp = app("Tool")
+        let installed = InstalledApp(
+            bundleID: installedApp.bundleID, shortVersion: "1.0", buildNumber: 1,
+            location: URL(fileURLWithPath: "/Applications/Tool.app"), bundleVersion: "1"
+        )
+        #expect(fresh([installedApp], installed: [installedApp.bundleID: installed], seen: []).isEmpty)
+    }
+}

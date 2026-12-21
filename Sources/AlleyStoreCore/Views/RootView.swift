@@ -7,6 +7,22 @@ import SwiftUI
 /// 사람이 무엇을 하고 있었는지 놓친다.
 struct RootView: View {
     @Environment(StoreModel.self) private var model
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    /// 로그인할 때 메뉴 막대로 떴으면 SwiftUI 가 만든 첫 창을 바로 닫는다 (ADR-0090).
+    /// macOS 14 에는 첫 창을 만들지 말라고 할 길이 없다. 닫는 창은 센 적이 없으니 세지 않는다.
+    ///
+    /// 한 차례 미뤄서 본다. 첫 창이 앱 대리자의 `applicationDidFinishLaunching` 보다 먼저 뜨면
+    /// 로그인할 때 떴다는 표시가 아직 없다 (`MenuBarPresence.noteLaunch`).
+    private func appeared() {
+        DispatchQueue.main.async {
+            if MenuBarPresence.takeFirstWindowSuppression() {
+                dismissWindow(id: storeWindowID)
+            } else {
+                model.windowDidOpen()
+            }
+        }
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -24,7 +40,7 @@ struct RootView: View {
         .frame(minWidth: 720, minHeight: 480)
         // 붙고 로그인을 되살리는 일은 앱이 뜰 때 한다 (`StoreModel.start`). 창마다 하면
         // 창을 열 때마다 다시 붙는다. 창이 떠 있는지만 알린다.
-        .onAppear(perform: model.windowDidOpen)
+        .onAppear(perform: appeared)
         .onDisappear(perform: model.windowDidClose)
         .alert(
             "문제가 생겼습니다",

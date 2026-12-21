@@ -3,7 +3,7 @@ import SwiftUI
 /// 스토어 앱 그 자체.
 ///
 /// 창 하나짜리 앱이다. 사내 앱을 받고 업데이트하는 것이 전부라 문서 기반으로 만들
-/// 이유가 없다.
+/// 이유가 없다. "메뉴 막대에 두기" 를 켜면 메뉴 막대에 아이콘이 함께 뜬다 (ADR-0090).
 ///
 /// `@main` 을 여기 붙이지 않고 실행 타깃의 `main.swift` 가 이 타입을 띄운다.
 /// 앱 코드가 라이브러리에 있어야 테스트가 그대로 임포트할 수 있다.
@@ -14,10 +14,13 @@ public struct AlleyStoreApp: App {
     /// 하므로 창보다 오래 사는 자리에 둔다 (`StoreModel.start`).
     private var model: StoreModel { appDelegate.model }
 
+    /// 계정 메뉴의 "메뉴 막대에 두기". 끄면 아이콘이 사라진다.
+    @AppStorage(UpdatePreferences.menuBarKey) private var staysInMenuBar = UpdatePreferences.defaultValue
+
     public init() {}
 
     public var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: storeWindowID) {
             RootView()
                 .environment(model)
         }
@@ -41,5 +44,15 @@ public struct AlleyStoreApp: App {
                 .disabled(model.isLoading)
             }
         }
+
+        // 패널 모양(.window)으로 띄운다. 메뉴 모양은 줄 안에 버튼을 둘 수 없다.
+        MenuBarExtra(isInserted: $staysInMenuBar) {
+            MenuBarPanel()
+                .environment(model)
+        } label: {
+            MenuBarLabel()
+                .environment(model)
+        }
+        .menuBarExtraStyle(.window)
     }
 }

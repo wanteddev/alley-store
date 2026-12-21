@@ -33,6 +33,15 @@ enum UpdatePreferences {
         store.object(forKey: backgroundKey) as? Bool ?? defaultValue
     }
 
+    /// 메뉴 막대에 둘지 (ADR-0090). 계정 메뉴의 "메뉴 막대에 두기" 가 이 값이다. 켜면 맥에
+    /// 로그인할 때 스토어 앱이 메뉴 막대로만 뜨고, 창이 없으면 Dock 에 보이지 않는다. 기본으로
+    /// 켠다. 메뉴의 `@AppStorage` 기본값도 같아야 한다.
+    static let menuBarKey = "staysInMenuBar"
+
+    static func staysInMenuBar(_ store: UserDefaults = .standard) -> Bool {
+        store.object(forKey: menuBarKey) as? Bool ?? defaultValue
+    }
+
     /// 백그라운드 확인이 이미 알린 업데이트. 번들 ID → 출시본의 버전 ID (`UpdateNotice`).
     static let notifiedKey = "notifiedBackgroundUpdates"
 

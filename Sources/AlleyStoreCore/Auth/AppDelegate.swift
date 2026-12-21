@@ -36,7 +36,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installURLHandler()
         BackgroundUpdateCheck.clearDeliveredNotice()
+        // 로그인할 때 떴으면 창 없이 메뉴 막대로만 시작한다 (ADR-0090). 앱을 연 이벤트는
+        // 이때 읽을 수 있다.
+        MenuBarPresence.noteLaunch(NSAppleEventManager.shared().currentAppleEvent)
         model.start()
+        Task { await MenuBarPresence.syncLoginItem() }
+    }
+
+    /// 마지막 창을 닫아도 끝내지 않는다. 메뉴 막대에 두든 아니든 30분 주기가 창 없이 돈다
+    /// (`StoreModel.start`). 끝내는 것은 앱 메뉴나 패널의 "종료" 로 한다.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     private func installURLHandler() {

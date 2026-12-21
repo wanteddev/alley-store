@@ -650,12 +650,15 @@ final class StoreModel {
     func windowDidOpen() {
         openWindows += 1
         ClientIdentity.setWindowOpen(true)
+        MenuBarPresence.applyActivationPolicy(hasWindow: true)
         BackgroundUpdateCheck.clearDeliveredNotice()
     }
 
     func windowDidClose() {
         openWindows = max(0, openWindows - 1)
         ClientIdentity.setWindowOpen(isWindowOpen)
+        // 메뉴 막대에 두는 중이면 마지막 창을 닫을 때 Dock 에서 빠진다.
+        MenuBarPresence.applyActivationPolicy(hasWindow: isWindowOpen)
     }
 
     // MARK: - 창이 없을 때의 알림
@@ -689,6 +692,9 @@ final class StoreModel {
             let selfIDs = Set(apps.filter(isSelf).map(\.id))
             let isSelf: @Sendable (AppDTO) -> Bool = { selfIDs.contains($0.id) }
             await BackgroundUpdateCheck.noticeUpdates(in: apps, installed: installed, isSelf: isSelf)
+            // 메뉴 막대에 두면 새 앱은 패널이 보여준다 (ADR-0090). 알리면 본 앱으로 기억돼 패널에서
+            // 사라지고, 사람은 알림을 놓치면 그 앱을 다시 볼 자리가 없다.
+            guard !UpdatePreferences.staysInMenuBar() else { return }
             await BackgroundUpdateCheck.noticeNewApps(in: apps, installed: installed, isSelf: isSelf)
             seenApps = UpdatePreferences.seenApps()
         case .signedOut:

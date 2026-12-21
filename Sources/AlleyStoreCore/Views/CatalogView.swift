@@ -20,6 +20,8 @@ struct CatalogView: View {
     /// 계정 메뉴의 "새 앱 출시 및 앱 업데이트 알림". 스토어 앱이 꺼져 있어도 업데이트, 새 앱,
     /// 로그인이 풀린 것을 알린다 (이슈 #74, ADR-0088).
     @AppStorage(UpdatePreferences.backgroundKey) private var checksInBackground = UpdatePreferences.defaultValue
+    /// 계정 메뉴의 "메뉴 막대에 두기" (ADR-0090).
+    @AppStorage(UpdatePreferences.menuBarKey) private var staysInMenuBar = UpdatePreferences.defaultValue
     /// 거를 분류. nil 이면 전부 보인다.
     @State private var categoryFilter: AppCategory?
 
@@ -137,6 +139,8 @@ struct CatalogView: View {
                     Text("실행 중이 아닌 앱을 자동으로 최신으로 받습니다")
                     Toggle("새 앱 출시 및 앱 업데이트 알림", isOn: $checksInBackground)
                     Text("스토어 앱을 닫아도 4시간마다 확인해 알려줍니다")
+                    Toggle("메뉴 막대에 두기", isOn: $staysInMenuBar)
+                    Text("로그인하면 메뉴 막대에서 시작해 새 앱과 업데이트를 보여 줍니다")
                     Divider()
                     Button("로그아웃", action: model.signOut)
                 } label: {
@@ -152,6 +156,10 @@ struct CatalogView: View {
         .onAppear(perform: model.markCatalogSeen)
         .onChange(of: checksInBackground) {
             Task { await BackgroundUpdateCheck.sync() }
+        }
+        // 창에서 바꾸므로 창은 떠 있다. Dock 은 창을 닫을 때 정해진다.
+        .onChange(of: staysInMenuBar) {
+            Task { await MenuBarPresence.syncLoginItem() }
         }
         // 방금 한 일을 아래쪽 가운데에 잠깐 띄운다 (`StoreModel.announce`). 툴바 상태 칸에
         // 회색 글자로 두면 눈에 안 띄고, 사라지지 않아 언제 일인지 알 수 없었다. 위쪽에
