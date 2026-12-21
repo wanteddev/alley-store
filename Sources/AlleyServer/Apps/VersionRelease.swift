@@ -9,7 +9,8 @@ import Vapor
 enum VersionRelease {
     /// 권한 확인은 부르는 쪽이 한다. 세션과 배포 토큰이 확인하는 방법이 다르다.
     ///
-    /// `announce` 가 true 이면 저장한 뒤 앱의 출시 소식 채널에 알린다. 스토어 앱은
+    /// `announce` 가 true 이면 저장한 뒤 앱의 출시 소식 채널에 알린다. 앱의 첫 출시이면
+    /// 묻지 않고 스토어의 새 앱 출시 채널에도 알린다 (ADR-0091). 스토어 앱은
     /// 알리지 않는다. 스스로 업데이트하고, 공유 링크도 상세가 아니라 설치 페이지로 간다.
     /// 돌려주는 것은 출시 소식을 실제로 올린 채널 이름들이다. 출시 직후 화면이 "어디에
     /// 알렸는지" 를 말하는 데 쓴다 (이슈 #64).
@@ -32,14 +33,13 @@ enum VersionRelease {
         }
 
         // 출시하기 전에 센다. 저장한 뒤에 세면 이 버전이 끼어 언제나 업데이트가 된다.
-        let isFirstRelease = announce
-            ? try await ReleaseNews.isFirstRelease(of: version, on: request.db)
-            : false
+        // 알리지 않기를 골라도 센다. 새 앱 출시 채널은 묻지 않고 첫 출시를 올린다 (ADR-0091).
+        let isFirstRelease = try await ReleaseNews.isFirstRelease(of: version, on: request.db)
 
         try version.transition(to: .released)
         try await version.save(on: request.db)
 
-        guard announce else { return [] }
+        guard announce || isFirstRelease else { return [] }
         // 여기서 던지면 출시는 저장됐는데 오류가 돌아간다. CI 는 실패로 알고 다시
         // 출시하려다 409 를 받는다. 스토어 앱인지 모르겠으면 알리지 않는다.
         let storeAppID: UUID?
@@ -53,9 +53,18 @@ enum VersionRelease {
         }
         // 스토어 앱이 아직 없는 스토어도 있다. 그때 nil 은 "스토어 앱이 아니다" 다.
         guard storeAppID != version.$app.id else { return [] }
-        return await ReleaseNews.announce(
-            version, of: version.app, isFirstRelease: isFirstRelease, on: request
-        )
+        var delivered: [String] = []
+        if announce {
+            delivered = await ReleaseNews.announce(
+                version, of: version.app, isFirstRelease: isFirstRelease, on: request
+            )
+        }
+        // 앱 채널과 겹쳐도 두 곳 모두 간다. 앱 채널은 그 앱을 쓰는 사람들, 이쪽은 스토어
+        // 전체가 보는 곳이다.
+        if isFirstRelease {
+            await NewAppNews.announce(version, of: version.app, on: request)
+        }
+        return delivered
     }
 
     /// 알리지 않고 출시한 버전의 소식을 나중에 보낸다 (이슈 #81, ADR-0082).

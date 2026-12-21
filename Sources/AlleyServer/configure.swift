@@ -240,6 +240,8 @@ private func configureMigrations(_ app: Application) {
     app.migrations.add(AddDownloadKind())
     // 스토어 앱 사용 지표 (ADR-0089).
     app.migrations.add(CreateStoreClients())
+    // 새 앱 출시 채널 (ADR-0091).
+    app.migrations.add(AddNewAppChannel())
 }
 
 /// 미들웨어 스택.
