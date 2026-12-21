@@ -159,7 +159,7 @@ public enum BackgroundUpdateCheck {
             return
         }
         // 보내지 못했으면 기억하지 않는다. 기억하면 다음 차례에 "이미 알렸다" 로 넘어간다.
-        if await post(title: notice.title, body: notice.body, id: notificationID, kind: "updates") {
+        if await post(title: notice.title, body: notice.body, id: notificationID, kind: .updates) {
             UpdatePreferences.rememberNotified(remember)
         }
     }
@@ -184,7 +184,7 @@ public enum BackgroundUpdateCheck {
         var userInfo: [String: String] = [:]
         if let appID = notice.appID { userInfo["appID"] = appID.uuidString }
         let id = newAppsNotificationPrefix + notice.identifier
-        if await post(title: notice.title, body: notice.body, id: id, kind: "newApps", userInfo: userInfo) {
+        if await post(title: notice.title, body: notice.body, id: id, kind: .newApps, userInfo: userInfo) {
             UpdatePreferences.rememberSeen(remember)
         }
     }
@@ -202,7 +202,7 @@ public enum BackgroundUpdateCheck {
             title: SignedOutNotice.title(storeName: storeName),
             body: SignedOutNotice.body,
             id: signedOutNotificationID,
-            kind: "signedOut"
+            kind: .signedOut
         ) {
             UpdatePreferences.rememberSignedOut(SignedOutNotice.fingerprint(of: token))
         }
@@ -215,14 +215,13 @@ public enum BackgroundUpdateCheck {
             .contains { $0.processIdentifier != me }
     }
 
-    /// `kind` 는 알림 종류다 (`updates`, `newApps`, `signedOut`). 지금은 아무도 읽지 않는다.
-    /// 누른 알림이 어느 종류인지 탭 이벤트에 실으려고 미리 넣어 둔다. 이름을 바꾸면 그쪽
-    /// 집계가 갈린다.
+    /// `kind` 는 알림 종류다. 띄운 것을 지표로 보내고(ADR-0089), `userInfo` 에도 실어 누른
+    /// 쪽(`AppDelegate`)이 탭 이벤트에 같은 종류를 적게 한다. 값을 바꾸면 집계가 갈린다.
     private static func post(
         title: String,
         body: String,
         id: String,
-        kind: String,
+        kind: ClientEventDTO.Notification,
         userInfo: [String: String] = [:]
     ) async -> Bool {
         let center = UNUserNotificationCenter.current()
@@ -237,9 +236,11 @@ public enum BackgroundUpdateCheck {
         content.title = title
         content.body = body
         content.sound = .default
-        content.userInfo = userInfo.merging(["kind": kind]) { current, _ in current }
+        content.userInfo = userInfo.merging(["kind": kind.rawValue]) { current, _ in current }
         do {
             try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+            // 이 프로세스는 곧 끝나므로 보내기를 기다린다. 실패는 `ClientEvents` 가 버린다.
+            await ClientEvents.shared.send(now: .notificationShown(kind))
             return true
         } catch {
             log.error("알림을 보내지 못했습니다 [\(error.localizedDescription, privacy: .public)]")

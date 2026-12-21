@@ -113,7 +113,12 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let appID = (response.notification.request.content.userInfo["appID"] as? String).flatMap(UUID.init)
+        let userInfo = response.notification.request.content.userInfo
+        // 어느 알림이 사람을 돌아오게 했는지 센다 (ADR-0089). 종류는 띄운 쪽이 실어 둔다.
+        if let kind = (userInfo["kind"] as? String).flatMap(ClientEventDTO.Notification.init(rawValue:)) {
+            ClientEvents.shared.record(.notificationTapped(kind))
+        }
+        let appID = (userInfo["appID"] as? String).flatMap(UUID.init)
         if let appID {
             await MainActor.run { AppLinkInbox.shared.receive(appID) }
         }

@@ -1055,7 +1055,7 @@ MCP 점검: 스토어 앱 안의 동작만 바꿨다. 서버 API 와 사람 토�
 - [x] 스토어 앱 `ClientEvents`: 5초 모아 보내고 실패는 버린다. 백그라운드 프로세스용 `send(now:)`. 로그인 성공과 앱 상세 열기에 연결
 - [x] `GET /api/v1/admin/stats/clients?days=N` 관리자 전용, 사람 토큰에 이것 하나만. MCP `store_usage`
 - [x] 테스트: 기기 기록·401·사람 잇기·백그라운드·잘못된 머리글, 이벤트(익명·사람·제한·모르는 종류), 집계 API(403, 400, 다른 관리자 경로 닫힘, 숫자), 공유 파서, 스토어 앱 머리글·묶어 보내기
-- [ ] 알림 표시·탭 이벤트를 알림 작업과 합칠 때 연결 (`ClientEvents.shared.send(now: .notificationShown(.updates))` 등)
+- [x] 알림 표시·탭 이벤트 연결. 백그라운드 확인이 띄운 직후 `send(now: .notificationShown)`, `AppDelegate` 가 `userInfo["kind"]` 로 `.notificationTapped`
 - [ ] 운영 배포와 스토어 앱 새 빌드 출시. 머리글은 그 빌드부터 쌓인다
 - [ ] 출시 며칠 뒤 MCP `store_usage` 로 숫자를 보고 접근 로그 추정과 견준다
 - [ ] 보존 기간을 정할지 결정 (지금은 지우지 않는다)
