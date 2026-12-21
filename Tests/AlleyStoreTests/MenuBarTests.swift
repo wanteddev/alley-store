@@ -64,19 +64,57 @@ struct MenuBarPresenceTests {
 
     @Test("켜면 등록하고 끄면 내린다. 이미 그 상태면 아무것도 하지 않는다")
     func loginItemTransitions() {
-        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .notRegistered) == .register)
-        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .notFound) == .register)
-        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .enabled) == .none)
-        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .enabled) == .unregister)
-        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .notRegistered) == .none)
-        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .notFound) == .none)
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .notRegistered, mayRegister: true) == .register)
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .notFound, mayRegister: true) == .register)
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .enabled, mayRegister: true) == .none)
+        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .enabled, mayRegister: true) == .unregister)
+        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .notRegistered, mayRegister: true) == .none)
+        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .notFound, mayRegister: true) == .none)
     }
 
     /// 사람이 시스템 설정에서 끈 것을 앱이 켤 때마다 되살리지 않는다.
     @Test("시스템 설정에서 끈 로그인 항목은 다시 넣지 않고, 끄면 내린다")
     func loginItemRequiresApproval() {
-        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .requiresApproval) == .none)
-        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .requiresApproval) == .unregister)
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .requiresApproval, mayRegister: true) == .none)
+        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .requiresApproval, mayRegister: true) == .unregister)
+    }
+
+    /// 시스템 설정에서 지운 항목을 뜰 때마다 되살리지 않는다. 끄는 것은 그대로 한다.
+    @Test("넣은 적이 있으면 뜰 때 빠져 있어도 다시 넣지 않는다")
+    func loginItemRemovedBySystemSettings() {
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .notRegistered, mayRegister: false) == .none)
+        #expect(MenuBarPresence.loginItemAction(isOn: true, status: .notFound, mayRegister: false) == .none)
+        #expect(MenuBarPresence.loginItemAction(isOn: false, status: .enabled, mayRegister: false) == .unregister)
+    }
+
+    private func defaults() -> UserDefaults {
+        let name = "menu-bar-\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: name)!
+        store.removePersistentDomain(forName: name)
+        return store
+    }
+
+    @Test("창 없이 자기 업데이트한 표시는 한 번만 읽힌다")
+    func quietRelaunchIsTakenOnce() {
+        let store = defaults()
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(!MenuBarPresence.takeQuietRelaunch(now: now, store))
+        MenuBarPresence.markQuietRelaunch(now: now, store)
+        #expect(MenuBarPresence.takeQuietRelaunch(now: now.addingTimeInterval(15), store))
+        #expect(!MenuBarPresence.takeQuietRelaunch(now: now.addingTimeInterval(16), store))
+    }
+
+    /// 교체가 실패해 다시 뜨지 못했으면 나중에 사람이 띄운 첫 창을 닫으면 안 된다.
+    @Test("오래된 표시는 창 없이 다시 뜬 것으로 보지 않고 지운다")
+    func staleQuietRelaunchIsIgnored() {
+        let store = defaults()
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        MenuBarPresence.markQuietRelaunch(now: now, store)
+        #expect(!MenuBarPresence.takeQuietRelaunch(now: now.addingTimeInterval(10 * 60), store))
+        #expect(store.object(forKey: MenuBarPresence.quietRelaunchKey) == nil)
+        // 시계가 뒤로 갔으면 믿지 않는다.
+        MenuBarPresence.markQuietRelaunch(now: now, store)
+        #expect(!MenuBarPresence.takeQuietRelaunch(now: now.addingTimeInterval(-60), store))
     }
 
     private func openEvent(loginItem: Bool) -> NSAppleEventDescriptor {

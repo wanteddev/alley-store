@@ -24,12 +24,20 @@ struct CatalogView: View {
     @AppStorage(UpdatePreferences.menuBarKey) private var staysInMenuBar = UpdatePreferences.defaultValue
     /// 거를 분류. nil 이면 전부 보인다.
     @State private var categoryFilter: AppCategory?
+    /// 이 창이 앞에 있는가. 최소화됐거나 스토어 앱이 뒤에 있으면 `.inactive` 다.
+    @Environment(\.controlActiveState) private var controlActiveState
 
     init(meta: StoreMeta, user: UserDTO, selection: AppDTO.ID? = nil) {
         self.meta = meta
         self.user = user
         // 처음 고른 앱을 밖에서 줄 수 있게 한다. 화면을 서버 없이 그려볼 때 쓴다.
         _selection = State(initialValue: selection)
+    }
+
+    /// 사람이 이 창을 보고 있을 때만 지금 목록을 본 것으로 기억한다.
+    private func markSeenIfWatched() {
+        guard controlActiveState != .inactive else { return }
+        model.markCatalogSeen()
     }
 
     /// 웹 콘솔 목록과 같은 함수를 부른다. 조건이 같으면 순서도 같아야 한다 (이슈 #56).
@@ -152,14 +160,16 @@ struct CatalogView: View {
         // (`StoreModel.start`). 창을 닫아도 멈추지 않아야 한다.
         //
         // 이 화면에 보인 앱은 본 것으로 기억한다. 창에서 본 앱을 새 앱으로 알리지 않는다
-        // (ADR-0088). 창 없이 읽은 목록은 기억하지 않는다. 사람이 본 것이 아니다.
-        .onAppear(perform: model.markCatalogSeen)
+        // (ADR-0088). 창 없이 읽은 목록은 기억하지 않는다. 사람이 본 것이 아니다. 창이
+        // 최소화됐거나 다른 앱 뒤에 있을 때 읽은 목록도 같다. 앞으로 나올 때 기억한다.
+        .onAppear(perform: markSeenIfWatched)
+        .onChange(of: controlActiveState) { _, _ in markSeenIfWatched() }
         .onChange(of: checksInBackground) {
             Task { await BackgroundUpdateCheck.sync() }
         }
         // 창에서 바꾸므로 창은 떠 있다. Dock 은 창을 닫을 때 정해진다.
         .onChange(of: staysInMenuBar) {
-            Task { await MenuBarPresence.syncLoginItem() }
+            Task { await MenuBarPresence.syncLoginItem(userChanged: true) }
         }
         // 방금 한 일을 아래쪽 가운데에 잠깐 띄운다 (`StoreModel.announce`). 툴바 상태 칸에
         // 회색 글자로 두면 눈에 안 띄고, 사라지지 않아 언제 일인지 알 수 없었다. 위쪽에
@@ -183,7 +193,7 @@ struct CatalogView: View {
             .animation(.spring(duration: 0.35), value: model.connectionNotice)
         }
         .onChange(of: model.apps) { _, _ in
-            model.markCatalogSeen()
+            markSeenIfWatched()
             openLinkedApp()
             // 목록이 있는데 오른쪽이 비어 있으면 화면이 절반만 채워진 것처럼 보인다.
             // 사용자가 고르기 전에도 볼 것이 있게 첫 앱을 미리 편다.

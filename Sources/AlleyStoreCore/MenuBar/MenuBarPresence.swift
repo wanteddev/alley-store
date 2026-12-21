@@ -50,18 +50,27 @@ enum MenuBarPresence {
     /// **승인을 기다리는 중(`requiresApproval`)이면 켤 때 다시 등록하지 않는다.** 사람이 시스템
     /// 설정의 로그인 항목에서 끈 상태다. 앱이 켤 때마다 다시 넣으면 사람이 끈 것을 앱이 무시한다.
     /// 끌 때는 내린다. 목록에 남아 있으면 사람이 헷갈린다.
-    nonisolated static func loginItemAction(isOn: Bool, status: SMAppService.Status) -> LoginItemAction {
+    ///
+    /// **빠져 있어도 `mayRegister` 가 아니면 넣지 않는다.** 시스템 설정에서 항목을 지우면
+    /// `notRegistered` 가 된다. 뜰 때마다 넣으면 지운 것이 다음 실행에 되살아난다. 넣는 것은
+    /// 사람이 토글을 켤 때와 처음 한 번뿐이다 (`syncLoginItem`).
+    nonisolated static func loginItemAction(
+        isOn: Bool, status: SMAppService.Status, mayRegister: Bool
+    ) -> LoginItemAction {
         switch status {
         case .enabled:
             return isOn ? .none : .unregister
         case .requiresApproval:
             return isOn ? .none : .unregister
         case .notRegistered, .notFound:
-            return isOn ? .register : .none
+            return isOn && mayRegister ? .register : .none
         @unknown default:
-            return isOn ? .register : .none
+            return isOn && mayRegister ? .register : .none
         }
     }
+
+    /// 로그인 항목에 한 번이라도 넣었는가. 넣은 뒤로는 뜰 때 다시 넣지 않는다.
+    static let loginItemRegisteredKey = "loginItemRegistered"
 
     /// 마지막으로 로그인 항목을 맞추다 실패한 까닭. 없으면 nil.
     ///
@@ -70,18 +79,25 @@ enum MenuBarPresence {
     private(set) static var loginItemProblem: String?
 
     /// 설정에 맞게 로그인 항목을 등록하거나 내린다. 앱이 뜰 때와 설정을 바꿀 때 부른다.
-    static func syncLoginItem() async {
+    ///
+    /// 뜰 때(`userChanged == false`)는 처음 한 번만 넣는다. 그 뒤로는 상태만 읽고, 꺼 두었으면 내린다.
+    static func syncLoginItem(userChanged: Bool, _ store: UserDefaults = .standard) async {
         let service = SMAppService.mainApp
-        let isOn = UpdatePreferences.staysInMenuBar()
-        switch loginItemAction(isOn: isOn, status: service.status) {
+        let isOn = UpdatePreferences.staysInMenuBar(store)
+        if service.status == .enabled { store.set(true, forKey: loginItemRegisteredKey) }
+        let mayRegister = userChanged || !store.bool(forKey: loginItemRegisteredKey)
+        switch loginItemAction(isOn: isOn, status: service.status, mayRegister: mayRegister) {
         case .none:
             if isOn, service.status == .requiresApproval {
                 log.notice("로그인 항목이 시스템 설정에서 꺼져 있어 다시 넣지 않습니다")
+            } else if isOn, service.status != .enabled {
+                log.notice("로그인 항목이 시스템 설정에서 빠져 있어 다시 넣지 않습니다")
             }
             loginItemProblem = nil
         case .register:
             do {
                 try service.register()
+                store.set(true, forKey: loginItemRegisteredKey)
                 loginItemProblem = nil
                 log.notice("로그인 항목에 넣었습니다 [상태: \(String(describing: service.status), privacy: .public)]")
             } catch {
@@ -115,15 +131,45 @@ enum MenuBarPresence {
             == OSType(keyAELaunchedAsLogInItem)
     }
 
+    // MARK: - 창 없이 자기 업데이트한 경우
+
+    /// 창 없이 자기를 갈아끼우며 남긴 시각 (`markQuietRelaunch`).
+    nonisolated static let quietRelaunchKey = "menuBarQuietRelaunchAt"
+
+    /// 창 없이 메뉴 막대에만 떠 있다가 자기를 갈아끼운다. 다시 뜬 앱은 교체 스크립트의 `open` 으로
+    /// 뜨므로 로그인 항목 표시가 없다. 이것을 남겨 두지 않으면 첫 창을 띄우고 앞으로 나와, 일하던
+    /// 사람 앞에 창이 튀어나온다.
+    nonisolated static func markQuietRelaunch(now: Date = .now, _ store: UserDefaults = .standard) {
+        store.set(now, forKey: quietRelaunchKey)
+    }
+
+    /// 창 없이 다시 뜨기로 한 실행인가. 읽으면 지운다.
+    ///
+    /// **오래된 표시는 버린다.** 교체 스크립트가 앱을 다시 띄우지 못하고 끝나면 표시가 남는다.
+    /// 그 뒤 사람이 직접 띄운 앱의 첫 창을 닫으면 안 된다. 스크립트는 앱이 끝나길 20초까지
+    /// 기다리고 번들을 옮기므로 2분이면 넉넉하다.
+    nonisolated static func takeQuietRelaunch(now: Date = .now, _ store: UserDefaults = .standard) -> Bool {
+        guard let markedAt = store.object(forKey: quietRelaunchKey) as? Date else { return false }
+        store.removeObject(forKey: quietRelaunchKey)
+        let elapsed = now.timeIntervalSince(markedAt)
+        return elapsed >= 0 && elapsed < 120
+    }
+
     /// 로그인 항목으로 떴으면 그때 시각. 첫 창을 닫는 데 쓰고 한 번 쓰면 비운다.
     private static var loginLaunchAt: ContinuousClock.Instant?
 
-    /// 로그인 항목으로 뜬 것을 적어 둔다 (`AppDelegate`). 메뉴 막대에 두지 않기로 했으면 창을 연다.
+    /// 로그인 항목으로 뜬 것, 또는 창 없이 자기 업데이트하고 다시 뜬 것을 적어 둔다
+    /// (`AppDelegate`). 메뉴 막대에 두지 않기로 했으면 창을 연다.
     static func noteLaunch(_ event: NSAppleEventDescriptor?) {
-        guard UpdatePreferences.staysInMenuBar(), isLoginItemLaunch(event) else { return }
+        let quietRelaunch = takeQuietRelaunch()
+        guard UpdatePreferences.staysInMenuBar(), isLoginItemLaunch(event) || quietRelaunch else { return }
         guard loginLaunchAt == nil else { return }
         loginLaunchAt = .now
-        log.notice("로그인할 때 떠서 창을 열지 않습니다")
+        if quietRelaunch {
+            log.notice("창 없이 업데이트하고 다시 떠서 창을 열지 않습니다")
+        } else {
+            log.notice("로그인할 때 떠서 창을 열지 않습니다")
+        }
         applyActivationPolicy(hasWindow: false)
     }
 

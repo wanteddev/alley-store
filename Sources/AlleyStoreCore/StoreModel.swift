@@ -588,18 +588,34 @@ final class StoreModel {
     ///
     /// 붙지 못한 채(`connecting`)면 다시 붙어 본다. 로그인할 때 앱이 켜지면 네트워크가 붙기
     /// 전일 수 있는데, 그대로 두면 창을 열어 "다시 시도" 를 누를 때까지 아무것도 못 한다.
+    /// 그때는 30분을 기다리지 않고 짧게 늘려 가며 다시 붙는다 (`nextWait`).
     func watchForUpdates() async {
+        var failedRestores = 0
         while !Task.isCancelled {
-            try? await Task.sleep(for: Self.refreshInterval)
+            let wait = Self.nextWait(isConnecting: phase == .connecting, failedRestores: failedRestores)
+            try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }
             let token = client?.token
             if phase == .connecting {
                 await restore()
+                failedRestores = phase == .connecting ? failedRestores + 1 : 0
             } else {
+                failedRestores = 0
                 await checkForUpdatesNow()
             }
             await noticeIfUnattended(previousToken: token)
         }
+    }
+
+    /// 붙지 못했을 때 다시 붙어 보는 간격. 다 쓰면 `refreshInterval` 로 돌아간다.
+    static let connectingRetryDelays: [Duration] = [.seconds(30), .seconds(2 * 60), .seconds(5 * 60)]
+
+    /// 다음 차례까지 기다릴 시간. 붙지 못한 채면 실패한 횟수만큼 늘려 가며 짧게 기다린다.
+    static func nextWait(isConnecting: Bool, failedRestores: Int) -> Duration {
+        guard isConnecting, connectingRetryDelays.indices.contains(failedRestores) else {
+            return refreshInterval
+        }
+        return connectingRetryDelays[failedRestores]
     }
 
     // MARK: - 앱 수준의 시작
@@ -638,24 +654,34 @@ final class StoreModel {
 
     // MARK: - 창
 
-    /// 지금 떠 있는 스토어 창 수. 메뉴 막대 패널은 세지 않는다.
-    private var openWindows = 0
+    /// 지금 떠 있는 스토어 창들. 메뉴 막대 패널은 넣지 않는다.
+    ///
+    /// 수가 아니라 창마다 받은 식별자로 든다. 열림과 닫힘이 짝이 맞지 않게 와도(닫힌 적 없는
+    /// 창을 닫거나 같은 창을 두 번 열어도) 어긋나지 않는다.
+    private var openWindows: Set<UUID> = []
 
     /// 스토어 창이 하나라도 떠 있는가. 창이 없으면 사람이 목록을 보고 있지 않다.
-    var isWindowOpen: Bool { openWindows > 0 }
+    var isWindowOpen: Bool { !openWindows.isEmpty }
+
+    /// 창이 없어 미뤄 둔 자기 업데이트가 있는가 (`applySelfUpdateIfIdle`).
+    private var selfUpdateWaitsForWindow = false
 
     /// 창이 떴다 (`RootView`).
     ///
     /// 떠 있던 알림을 걷는다. 창을 열었으면 목록과 로그인 화면이 그 알림이 하려던 말을 한다.
-    func windowDidOpen() {
-        openWindows += 1
+    func windowDidOpen(_ window: UUID) {
+        openWindows.insert(window)
         ClientIdentity.setWindowOpen(true)
         MenuBarPresence.applyActivationPolicy(hasWindow: true)
         BackgroundUpdateCheck.clearDeliveredNotice()
+        if selfUpdateWaitsForWindow {
+            selfUpdateWaitsForWindow = false
+            Task { await applySelfUpdateIfIdle() }
+        }
     }
 
-    func windowDidClose() {
-        openWindows = max(0, openWindows - 1)
+    func windowDidClose(_ window: UUID) {
+        openWindows.remove(window)
         ClientIdentity.setWindowOpen(isWindowOpen)
         // 메뉴 막대에 두는 중이면 마지막 창을 닫을 때 Dock 에서 빠진다.
         MenuBarPresence.applyActivationPolicy(hasWindow: isWindowOpen)
@@ -860,6 +886,13 @@ final class StoreModel {
               let version = update.latestReleasedVersion,
               SelfUpdate.attemptedVersion() != version.id.uuidString
         else { return }
+        // **메뉴 막대에 두지 않았는데 창이 없으면 미룬다.** 다시 뜬 앱은 첫 창을 띄우고 앞으로
+        // 나와 일하던 사람 앞에 튀어나온다. 창 없이 띄우면 Dock 에만 있고 창도 메뉴 막대도 없는
+        // 앱이 된다. 창을 열 때 한다 (`windowDidOpen`). 메뉴 막대에 두면 창 없이 다시 띄운다.
+        guard isWindowOpen || UpdatePreferences.staysInMenuBar() else {
+            selfUpdateWaitsForWindow = true
+            return
+        }
         await updateSelf(update)
     }
 
@@ -900,8 +933,16 @@ final class StoreModel {
             progress[app.id] = .installing
             // 종료되기 전에 남긴다. 다시 떠서도 이 버전이 아니면 저절로는 또 하지 않는다.
             SelfUpdate.rememberAttempt(versionID: version.id)
-            // 여기서부터는 되돌릴 수 없다. 앱이 곧 종료된다.
-            try SelfUpdate.replaceAndRelaunch(with: unpacked)
+            // 창 없이 메뉴 막대에만 떠 있었으면 다시 뜰 때도 창 없이 뜬다 (ADR-0090).
+            if !isWindowOpen { MenuBarPresence.markQuietRelaunch() }
+            do {
+                // 여기서부터는 되돌릴 수 없다. 앱이 곧 종료된다.
+                try SelfUpdate.replaceAndRelaunch(with: unpacked)
+            } catch {
+                // 앱이 끝나지 않았다. 표시를 남기면 다음에 사람이 띄운 앱의 첫 창을 닫는다.
+                UserDefaults.standard.removeObject(forKey: MenuBarPresence.quietRelaunchKey)
+                throw error
+            }
         } catch StoreClient.ClientError.unauthorized {
             signOut()
         } catch {

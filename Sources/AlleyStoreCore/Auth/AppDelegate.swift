@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 이때 읽을 수 있다.
         MenuBarPresence.noteLaunch(NSAppleEventManager.shared().currentAppleEvent)
         model.start()
-        Task { await MenuBarPresence.syncLoginItem() }
+        Task { await MenuBarPresence.syncLoginItem(userChanged: false) }
     }
 
     /// 마지막 창을 닫아도 끝내지 않는다. 메뉴 막대에 두든 아니든 30분 주기가 창 없이 돈다

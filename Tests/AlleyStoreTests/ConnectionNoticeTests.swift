@@ -36,6 +36,16 @@ struct ConnectionNoticeTests {
         #expect(!StoreModel.isConnectionFailure(URLError(.badServerResponse)))
     }
 
+    /// 로그인할 때 네트워크보다 먼저 뜨면 붙지 못한다. 30분을 기다리지 않는다.
+    @Test("붙지 못한 동안은 30초, 2분, 5분으로 늘려 가다 30분 주기로 돌아간다")
+    func connectingRetryWaits() {
+        #expect(StoreModel.nextWait(isConnecting: true, failedRestores: 0) == .seconds(30))
+        #expect(StoreModel.nextWait(isConnecting: true, failedRestores: 1) == .seconds(120))
+        #expect(StoreModel.nextWait(isConnecting: true, failedRestores: 2) == .seconds(300))
+        #expect(StoreModel.nextWait(isConnecting: true, failedRestores: 3) == StoreModel.refreshInterval)
+        #expect(StoreModel.nextWait(isConnecting: false, failedRestores: 0) == StoreModel.refreshInterval)
+    }
+
     @Test("끊기면 배너가 뜨고 얼럿은 뜨지 않는다")
     func lostShowsBannerNotAlert() {
         let model = readyModel()
