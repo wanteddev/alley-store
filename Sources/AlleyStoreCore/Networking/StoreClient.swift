@@ -11,9 +11,10 @@ struct StoreClient: Sendable {
     var token: String?
     /// 모든 요청에 싣는 기기 머리글 (ADR-0089).
     var identity: StoreClientHeader = ClientIdentity.current
-    /// 요청 시점에 스토어 앱이 앞에 있나. 아니면 `foreground` 프로세스여도 `background` 로 싣는다.
-    /// 창을 띄워둔 채 30분마다 도는 확인이 "창을 연 기기" 로 잡히지 않게 하려는 것이다.
-    var isAppActive: @Sendable () -> Bool = { ClientIdentity.isAppActive }
+    /// 요청 시점에 스토어 앱이 창을 띄운 채 앞에 있나. 아니면 `foreground` 프로세스여도
+    /// `background` 로 싣는다. 창을 띄워둔 채 30분마다 도는 확인과, 창 없이 메뉴 막대에 떠
+    /// 있는 동안의 요청이 "창을 연 기기" 로 잡히지 않게 하려는 것이다 (`ClientIdentity.isInFront`).
+    var isInFront: @Sendable () -> Bool = { ClientIdentity.isInFront }
 
     enum ClientError: LocalizedError {
         /// 서버에 닿지 못했다. 원인이 `URLError` 면 그 코드를 함께 싣는다.
@@ -203,7 +204,7 @@ struct StoreClient: Sendable {
     func makeRequest(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         var header = identity
-        if header.mode == .foreground, !isAppActive() {
+        if header.mode == .foreground, !isInFront() {
             header.mode = .background
         }
         request.setValue(header.value, forHTTPHeaderField: StoreClientHeader.name)

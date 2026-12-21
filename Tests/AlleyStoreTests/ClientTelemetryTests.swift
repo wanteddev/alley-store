@@ -53,7 +53,7 @@ struct ClientActivityTests {
     func followsActivity(_ isActive: Bool) throws {
         var client = StoreClient(server: URL(string: "https://store.example.com")!)
         client.identity = StoreClientHeader(deviceID: UUID(), build: "60", osVersion: "15.2", mode: .foreground)
-        client.isAppActive = { isActive }
+        client.isInFront = { isActive }
         let request = client.makeRequest(URL(string: "https://store.example.com/api/v1/apps")!)
         let raw = try #require(request.value(forHTTPHeaderField: StoreClientHeader.name))
         #expect(StoreClientHeader(parsing: raw)?.mode == (isActive ? .foreground : .background))
@@ -63,12 +63,21 @@ struct ClientActivityTests {
     func backgroundStaysBackground() throws {
         var client = StoreClient(server: URL(string: "https://store.example.com")!)
         client.identity = StoreClientHeader(deviceID: UUID(), build: "60", osVersion: "15.2", mode: .background)
-        client.isAppActive = { true }
+        client.isInFront = { true }
         let raw = try #require(
             client.makeRequest(URL(string: "https://store.example.com/api/v1/apps")!)
                 .value(forHTTPHeaderField: StoreClientHeader.name)
         )
         #expect(StoreClientHeader(parsing: raw)?.mode == .background)
+    }
+
+    /// 메뉴 막대에 상주하는 동안 패널을 열면 앱이 활성이 되지만 창은 없다 (ADR-0090).
+    @Test("창이 없으면 활성이어도 앞에 있지 않다")
+    func needsWindow() {
+        #expect(ClientIdentity.isInFront(isActive: true, hasWindow: true))
+        #expect(!ClientIdentity.isInFront(isActive: true, hasWindow: false))
+        #expect(!ClientIdentity.isInFront(isActive: false, hasWindow: true))
+        #expect(!ClientIdentity.isInFront(isActive: false, hasWindow: false))
     }
 
     @Test("이벤트 전송은 짧게 끊는다")

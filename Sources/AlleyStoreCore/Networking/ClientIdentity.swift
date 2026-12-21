@@ -15,12 +15,33 @@ enum ClientIdentity {
 
     // MARK: - 앞에 있나
 
-    /// 스토어 앱이 지금 활성 앱인가. 요청을 만드는 자리는 메인 액터가 아닐 수 있어서
-    /// `NSApp.isActive` 를 직접 읽지 않고, 메인 액터가 알림으로 받아 적어 둔 값을 읽는다.
-    private static let active = OSAllocatedUnfairLock(initialState: false)
+    /// 스토어 앱이 지금 활성 앱이고 스토어 창이 떠 있는가. 요청을 만드는 자리는 메인 액터가
+    /// 아닐 수 있어서 `NSApp.isActive` 를 직접 읽지 않고, 메인 액터가 알림으로 받아 적어 둔
+    /// 값을 읽는다.
+    ///
+    /// **창이 있어야 앞에 있는 것으로 친다.** 메뉴 막대에 상주하면 앱은 창 없이 하루 종일
+    /// 떠 있고, 패널을 열면 활성 앱이 되기도 한다. 그것까지 `foreground` 로 세면 메뉴 막대를
+    /// 켜 둔 맥이 모두 날마다 "창을 연 기기" 로 잡혀 하루 활성 사용자가 부풀려진다 (ADR-0089).
+    private struct Activity {
+        var isActive = false
+        var hasWindow = false
+    }
+
+    private static let activity = OSAllocatedUnfairLock(initialState: Activity())
     @MainActor private static var isTracking = false
 
-    static var isAppActive: Bool { active.withLock { $0 } }
+    static var isInFront: Bool {
+        activity.withLock { isInFront(isActive: $0.isActive, hasWindow: $0.hasWindow) }
+    }
+
+    static func isInFront(isActive: Bool, hasWindow: Bool) -> Bool {
+        isActive && hasWindow
+    }
+
+    /// 스토어 창이 떠 있는지 적는다 (`StoreModel.windowDidOpen`).
+    static func setWindowOpen(_ isOpen: Bool) {
+        activity.withLock { $0.hasWindow = isOpen }
+    }
 
     /// 활성 상태를 따라가기 시작한다. 스토어 앱이 뜰 때 한 번 부른다. 백그라운드 확인
     /// 프로세스는 부르지 않으므로 늘 뒤에 있는 것으로 친다.
@@ -29,13 +50,13 @@ enum ClientIdentity {
         guard !isTracking else { return }
         isTracking = true
         let isActive = NSApp?.isActive ?? false
-        active.withLock { $0 = isActive }
+        activity.withLock { $0.isActive = isActive }
         let center = NotificationCenter.default
         center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
-            active.withLock { $0 = true }
+            activity.withLock { $0.isActive = true }
         }
         center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { _ in
-            active.withLock { $0 = false }
+            activity.withLock { $0.isActive = false }
         }
     }
 

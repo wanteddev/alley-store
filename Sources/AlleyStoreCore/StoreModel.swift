@@ -649,11 +649,13 @@ final class StoreModel {
     /// 떠 있던 알림을 걷는다. 창을 열었으면 목록과 로그인 화면이 그 알림이 하려던 말을 한다.
     func windowDidOpen() {
         openWindows += 1
+        ClientIdentity.setWindowOpen(true)
         BackgroundUpdateCheck.clearDeliveredNotice()
     }
 
     func windowDidClose() {
         openWindows = max(0, openWindows - 1)
+        ClientIdentity.setWindowOpen(isWindowOpen)
     }
 
     // MARK: - 창이 없을 때의 알림
