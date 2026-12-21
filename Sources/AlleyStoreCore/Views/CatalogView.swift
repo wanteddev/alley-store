@@ -232,7 +232,7 @@ struct CatalogView: View {
             categoryFilter = nil
             selection = appID
         case .notFound:
-            model.errorMessage = "링크의 앱을 찾을 수 없습니다. 아직 출시되지 않았거나 내려간 앱입니다."
+            model.errorMessage = "이 앱을 찾을 수 없습니다. 아직 출시되지 않았거나 내려간 앱입니다."
         case .wait, nil:
             break
         }
