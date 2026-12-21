@@ -96,7 +96,8 @@
 | [0086](0086-split-downloads-into-installs-and-updates-by-person.md) | 받아간 기록은 서버가 사람 기준으로 신규 설치와 업데이트로 갈라, 받을 때 적는다 | 수락됨 | 2026-11-26 |
 | [0087](0087-mcp-reads-store-download-stats-for-admins.md) | 다운로드 현황은 관리자에게만, 관리자 경로 하나를 사람 토큰에 열어 MCP 로 읽게 한다 | 수락됨 | 2026-12-21 |
 | [0088](0088-store-app-renews-session-and-notifies-in-background.md) | 스토어 앱이 꺼져 있을 때도 세션을 갱신하고, 로그아웃과 새 앱을 알린다 | 수락됨 | 2026-12-21 |
-| [0089](0089-store-app-usage-metrics-on-own-server.md) | 스토어 앱 사용 지표는 기기 머리글과 행동 이벤트로 자체 서버에 남기고, 관리자만 집계를 본다 | 수락됨 | 2026-12-21 |
+| [0089](0089-store-app-usage-metrics-on-own-server.md) | 스토어 앱 사용 지표는 기기 머리글과 행동 이벤트로 자체 서버에 남기고, 관리자만 집계를 본다 | 일부 대체됨(ADR-0090) | 2026-12-21 |
+| [0090](0090-store-app-stays-in-menu-bar.md) | 스토어 앱은 기본으로 메뉴 막대에 상주하고, 창이 없을 때는 Dock 에서 빠진다 | 수락됨 | 2026-12-21 |
 | [0091](0091-new-app-channel-and-weekly-developer-report.md) | 첫 출시는 스토어의 새 앱 출시 채널에 묻지 않고 올리고, 개발자에게는 내 앱 주간 리포트를 보낸다 | 수락됨 | 2026-12-21 |
 
 ## 언제 쓰나
