@@ -1836,9 +1836,35 @@ textarea.input {
 }
 
 /* 올리는 동안. 여기서 다른 파일을 놓으면 올라가던 것이 무엇인지 알 수 없게 된다. */
+/* 올리는 중. 상자 전체를 흐리게 하면 "올리는 중입니다" 글자까지 흐려져 읽히지 않는다.
+   테두리만 강조하고 제목 앞에 돌아가는 고리를 붙인다. */
 .dropzone-locked {
-    opacity: 0.5;
     pointer-events: none;
+    border-style: solid;
+    border-color: var(--accent);
+}
+
+.dropzone-locked .dropzone-note {
+    visibility: hidden;
+}
+
+.dropzone-locked .dropzone-title::before {
+    content: "";
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin-right: var(--space-2);
+    vertical-align: -0.15em;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    border-top-color: var(--accent);
+    animation: icon-well-spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dropzone-locked .dropzone-title::before {
+        animation: none;
+    }
 }
 
 /* 읽어두면 좋지만 막지는 않는 안내. 오류(빨강)나 경고(노랑)와 달라야 한다. */
@@ -2668,10 +2694,56 @@ textarea.input {
     cursor: pointer;
 }
 
-/* 올리는 중. 두 번 누르면 같은 폼이 두 번 나간다. */
+/* 올리는 중. 두 번 누르면 같은 폼이 두 번 나간다.
+ *
+ * 흐리게만 하면 원래 연한 아이콘과 구별되지 않는다. 그림 위에 막을 한 겹 깔고
+ * 가운데에 돌아가는 고리를 둔다. "올리는 중입니다" 는 그림 아래 줄에 적는다
+ * (`.icon-well-status`). 마우스를 올렸을 때의 "바꾸기" 띠는 이때 감춘다. */
 .icon-well-busy {
-    opacity: 0.55;
     pointer-events: none;
+    border-color: var(--accent);
+}
+
+.icon-well-spinner {
+    display: none;
+}
+
+.icon-well-busy .icon-well-spinner {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.icon-well-busy .icon-well-spinner::after {
+    content: "";
+    width: min(40%, 32px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    border-top-color: var(--accent);
+    animation: icon-well-spin 0.8s linear infinite;
+}
+
+.icon-well-busy .icon-well-hint {
+    display: none;
+}
+
+.icon-well-status {
+    margin: var(--space-2) 0 0;
+    white-space: nowrap;
+}
+
+@keyframes icon-well-spin {
+    to { transform: rotate(360deg); }
+}
+
+/* 움직임을 줄인 사람에게는 고리를 멈춰 둔다. 띠의 "올리는 중" 이 같은 말을 한다. */
+@media (prefers-reduced-motion: reduce) {
+    .icon-well-busy .icon-well-spinner::after {
+        animation: none;
+    }
 }
 
 /* 그림 옆에 붙는 설명과 버튼. */

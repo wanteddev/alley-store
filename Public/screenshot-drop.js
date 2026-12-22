@@ -28,11 +28,21 @@
             });
         });
 
+        var title = zone.querySelector(".dropzone-title");
+        var titleText = title ? title.textContent : "";
+
+        // 뒤로 가기로 돌아오면 브라우저가 떠날 때의 화면을 그대로 꺼내 준다(bfcache).
+        // 그대로 두면 끝난 업로드가 계속 도는 것처럼 보이고 상자도 눌리지 않는다.
+        window.addEventListener("pageshow", function (event) {
+            if (!event.persisted) return;
+            zone.classList.remove("dropzone-locked");
+            if (title) title.textContent = titleText;
+        });
+
         input.addEventListener("change", function () {
             if (!input.files || input.files.length === 0) return;
             // 올리는 동안 다시 놓으면 어느 것이 올라가는지 알 수 없게 된다.
             zone.classList.add("dropzone-locked");
-            var title = zone.querySelector(".dropzone-title");
             // 동영상 상자는 한 개만 받아서 장 수를 세지 않는다 (`data-uploading`).
             if (title) title.textContent = form.dataset.uploading || input.files.length + "장을 올리는 중입니다…";
             form.submit();
