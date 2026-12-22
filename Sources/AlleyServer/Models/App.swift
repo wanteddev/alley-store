@@ -226,6 +226,7 @@ extension App {
     /// 상대 주소로 충분하다.
     func toDTO(
         latestReleased: Version? = nil,
+        firstReleasedAt: Date? = nil,
         rating: RatingSummary? = nil,
         isStoreApp: Bool = false,
         downloads: DownloadStats.Counts? = nil,
@@ -249,6 +250,7 @@ extension App {
             installCount: downloads?.installs,
             updateCount: downloads?.updates,
             latestReleasedVersion: try latestReleased?.toDTO(),
+            firstReleasedAt: firstReleasedAt,
             rating: rating,
             isStoreApp: isStoreApp ? true : nil,
             // 출시 전 앱의 공유 페이지는 앱 정보를 보여주지 않는다 (ADR-0072). 스토어 앱

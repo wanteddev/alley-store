@@ -245,6 +245,57 @@ struct MenuBarNewAppsTests {
         #expect(fresh(apps, seen: [known.id.uuidString]) == ["Alpha", "Zeta"])
     }
 
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func released(_ name: String, daysAgo: Double?) -> AppDTO {
+        var made = app(name)
+        made.firstReleasedAt = daysAgo.map { now.addingTimeInterval(-$0 * 86_400) }
+        return made
+    }
+
+    private func listed(
+        _ apps: [AppDTO], installed: [String: InstalledApp] = [:], seen: Set<String>?
+    ) -> [String] {
+        NewAppsNotice.listed(apps: apps, installed: installed, isSelf: { $0.isStoreApp == true }, seen: seen, now: now)
+            .map(\.name)
+    }
+
+    @Test("출시 7일 안의 앱은 본 적이 있어도 패널에 남는다")
+    func recentStaysListed() {
+        let recent = released("Recent", daysAgo: 2)
+        let old = released("Old", daysAgo: 8)
+        let unknownOld = released("UnknownOld", daysAgo: 30)
+        let seen: Set<String> = [recent.id.uuidString, old.id.uuidString]
+        #expect(listed([recent, old, unknownOld], seen: seen) == ["Recent", "UnknownOld"])
+        // 알림은 그대로 모르는 것만 알린다. 한 번 알린 앱을 7일 동안 다시 알리지 않는다.
+        #expect(fresh([recent, old, unknownOld], seen: seen) == ["UnknownOld"])
+    }
+
+    @Test("7일이 지나거나 첫 출시를 모르면 본 앱은 빠진다")
+    func boundaryAndUnknownFirstRelease() {
+        let edge = released("Edge", daysAgo: 7)
+        let legacy = released("Legacy", daysAgo: nil)
+        let seen: Set<String> = [edge.id.uuidString, legacy.id.uuidString]
+        #expect(listed([edge, legacy], seen: seen).isEmpty)
+    }
+
+    @Test("출시 7일 안이어도 깔린 앱과 스토어 앱 자신은 새 앱이 아니다")
+    func recentButInstalledOrSelf() {
+        let tool = released("Tool", daysAgo: 1)
+        var store = released("Store", daysAgo: 1)
+        store.isStoreApp = true
+        let installed = InstalledApp(
+            bundleID: tool.bundleID, shortVersion: "1.0", buildNumber: 1,
+            location: URL(fileURLWithPath: "/Applications/Tool.app"), bundleVersion: "1"
+        )
+        #expect(listed([tool, store], installed: [tool.bundleID: installed], seen: []).isEmpty)
+    }
+
+    @Test("본 앱 기억이 없어도 출시 7일 안의 앱은 새 앱이다")
+    func recentWithoutMemory() {
+        #expect(listed([released("Recent", daysAgo: 1), released("Old", daysAgo: 20)], seen: nil) == ["Recent"])
+    }
+
     @Test("깔려 있는 앱은 새 앱이 아니다")
     func skipsInstalled() {
         let installedApp = app("Tool")

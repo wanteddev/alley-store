@@ -111,6 +111,40 @@ struct AppListAPITests {
         }
     }
 
+    /// 스토어 앱 메뉴 막대가 출시 7일 동안 새 앱을 남기는 데 쓴다 (ADR-0090).
+    @Test("가장 먼저 출시된 시각을 첫 출시로 준다")
+    func includesFirstReleasedAt() async throws {
+        try await withMigratedApp { app in
+            let (record, session) = try await seed(on: app)
+            let owner = try #require(try await User.query(on: app.db).first())
+            let appID = try record.requireID()
+            let first = Date(timeIntervalSince1970: 1_700_000_000)
+            let old = try await app.seedVersion(appID: appID, short: "1.0", build: 1, state: .ready, by: owner)
+            // 출시를 되돌린 버전에도 출시 시각은 남는다. 그때 이미 사람들 앞에 나왔다.
+            old.releasedAt = first
+            try await old.save(on: app.db)
+            let new = try await app.seedVersion(appID: appID, short: "1.1", build: 2, state: .released, by: owner)
+            new.releasedAt = first.addingTimeInterval(86_400)
+            try await new.save(on: app.db)
+
+            try await app.testing().test(.GET, APIPath.apps, headers: .sessionCookie(session)) { response in
+                let apps = try response.content.decode([AppDTO].self)
+                #expect(apps.first?.firstReleasedAt == first)
+            }
+        }
+    }
+
+    @Test("출시한 적이 없으면 첫 출시가 없다")
+    func noFirstReleaseWithoutRelease() async throws {
+        try await withMigratedApp { app in
+            let (_, session) = try await seed(on: app)
+            try await app.testing().test(.GET, APIPath.apps, headers: .sessionCookie(session)) { response in
+                let apps = try response.content.decode([AppDTO].self)
+                #expect(apps.first?.firstReleasedAt == nil)
+            }
+        }
+    }
+
     @Test("받은 적이 없으면 0 이다")
     func zeroDownloads() async throws {
         try await withMigratedApp { app in

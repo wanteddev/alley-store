@@ -245,6 +245,26 @@ extension App {
         }
     }
 
+    /// 앱마다 처음 출시된 시각을 한 번의 쿼리로 모은다 (`AppDTO.firstReleasedAt`).
+    ///
+    /// 한 번이라도 출시된 버전 가운데 가장 이른 `released_at` 이 첫 출시다. 지금 출시 상태인
+    /// 것만 보지 않는다. 출시를 되돌린 버전(`ready`)에도 출시 시각은 남아 있고, 그 앱은
+    /// 그때 이미 사람들 앞에 나왔다.
+    static func firstReleaseDates(on database: any Database) async throws -> [UUID: Date] {
+        let released = try await Version.query(on: database)
+            .filter(\.$releasedAt != nil)
+            .field(\.$app.$id)
+            .field(\.$releasedAt)
+            .all()
+
+        return released.reduce(into: [:]) { result, version in
+            guard let releasedAt = version.releasedAt else { return }
+            let appID = version.$app.id
+            if let current = result[appID], current <= releasedAt { return }
+            result[appID] = releasedAt
+        }
+    }
+
     static func latestReleasedVersion(
         ofApp appID: UUID,
         on database: any Database

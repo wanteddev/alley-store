@@ -11,9 +11,9 @@ extension StoreModel {
         catalog.filter { state(of: $0) == .updateAvailable }
     }
 
-    /// 아직 모르는 새 앱. 새 앱 알림과 같은 기준이다 (`NewAppsNotice.fresh`).
+    /// 패널과 배지의 새 앱. 모르는 앱에 출시 7일 안의 앱을 더한다 (`NewAppsNotice.listed`).
     var menuBarNewApps: [AppDTO] {
-        NewAppsNotice.fresh(apps: catalog, installed: installed, isSelf: isSelf, seen: seenApps)
+        NewAppsNotice.listed(apps: catalog, installed: installed, isSelf: isSelf, seen: seenApps, now: .now)
     }
 
     var menuBarBadge: MenuBarStatus.Badge {

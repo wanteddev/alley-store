@@ -41,19 +41,48 @@ struct NewAppsNotice: Equatable {
 
     /// 아직 모르는 출시 앱. 이름순이다. 기억이 아예 없으면 없다고 본다 (위 `plan` 참조).
     ///
-    /// 메뉴 막대 패널의 "새 앱" 도 이것으로 고른다 (ADR-0090). 알림과 패널이 다른 앱을 새 앱이라
-    /// 하면 사람은 어느 쪽을 믿을지 모른다.
+    /// 알림은 이것만 알린다. 한 번 알린 앱은 기억에 들어가 다시 알리지 않는다.
     static func fresh(
         apps: [AppDTO],
         installed: [String: InstalledApp],
         isSelf: (AppDTO) -> Bool,
         seen: Set<String>?
     ) -> [AppDTO] {
-        guard let seen else { return [] }
-        return apps
+        listed(apps: apps, installed: installed, isSelf: isSelf, seen: seen, now: nil)
+    }
+
+    /// 출시 뒤 이 기간 안의 앱은 본 적이 있어도 메뉴 막대의 새 앱에 남는다 (ADR-0090).
+    static let recentPeriod: TimeInterval = 7 * 24 * 60 * 60
+
+    /// 첫 출시가 `now` 기준 `recentPeriod` 안인가. 첫 출시 시각을 모르면(예전 서버) 아니다.
+    static func isRecentlyReleased(_ app: AppDTO, now: Date) -> Bool {
+        guard let first = app.firstReleasedAt else { return false }
+        let elapsed = now.timeIntervalSince(first)
+        return elapsed >= 0 && elapsed < recentPeriod
+    }
+
+    /// 메뉴 막대 패널과 배지(메뉴 막대, Dock)가 보여줄 새 앱. 이름순이다.
+    ///
+    /// 알림이 고르는 것(`fresh`)에 **출시 7일 안의 앱**을 더한다. 창이 앞에 있을 때 목록에
+    /// 한 번 비친 앱은 본 앱으로 기억되는데, 그것만으로 패널에서 사라지면 사람은 새 앱을 본
+    /// 줄도 모르고 놓친다. 7일이 지나면 알림과 같이 모르는 것만 남는다. 둘이 같은 함수를
+    /// 지나므로 출시본이 없는 앱, 깔린 앱, 스토어 앱 자신은 어느 쪽에도 나오지 않는다.
+    ///
+    /// `now` 가 nil 이면 기간을 보지 않는다(알림).
+    static func listed(
+        apps: [AppDTO],
+        installed: [String: InstalledApp],
+        isSelf: (AppDTO) -> Bool,
+        seen: Set<String>?,
+        now: Date?
+    ) -> [AppDTO] {
+        apps
             .filter { app in
-                app.latestReleasedVersion != nil && !seen.contains(app.id.uuidString)
-                    && !isSelf(app) && installed[app.bundleID] == nil
+                guard app.latestReleasedVersion != nil, !isSelf(app), installed[app.bundleID] == nil
+                else { return false }
+                if let now, isRecentlyReleased(app, now: now) { return true }
+                guard let seen else { return false }
+                return !seen.contains(app.id.uuidString)
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
