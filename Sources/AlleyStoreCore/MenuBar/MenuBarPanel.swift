@@ -141,9 +141,11 @@ struct MenuBarPanel: View {
         MenuBarPresence.cancelFirstWindowSuppression()
         NSApp.activate()
         // 설정 창도 떠 있을 수 있다. 장면 ID 로 시작하는 스토어 창만 찾는다.
+        // 최소화한 창도 찾는다. 보이는 창만 찾으면 하나를 더 연다.
         if let window = NSApp.windows.first(where: {
-            $0.isVisible && $0.identifier?.rawValue.hasPrefix(storeWindowID) == true
+            ($0.isVisible || $0.isMiniaturized) && $0.identifier?.rawValue.hasPrefix(storeWindowID) == true
         }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {
             openWindow(id: storeWindowID)

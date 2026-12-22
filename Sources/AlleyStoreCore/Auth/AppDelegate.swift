@@ -44,7 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuBarPresence.noteLaunch(NSAppleEventManager.shared().currentAppleEvent)
         model.start()
         trackDockBadge()
-        Task { await MenuBarPresence.syncLoginItem(userChanged: false) }
+        MenuBarPresence.requestLoginItemSync(userChanged: false)
+        MenuBarPresence.trackSettings { [model] in model.isWindowOpen }
     }
 
     /// 떠 있는 앱을 Dock·Finder 에서 다시 열었다. 창은 SwiftUI 가 연다. 창 없이 시작한 직후라도

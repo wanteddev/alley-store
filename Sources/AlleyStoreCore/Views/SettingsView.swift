@@ -18,6 +18,24 @@ struct SettingsView: View {
     @AppStorage(UpdatePreferences.menuBarKey) private var staysInMenuBar = UpdatePreferences.defaultValue
     @AppStorage(UpdatePreferences.launchAtLoginKey) private var launchesAtLogin = true
     @AppStorage(UpdatePreferences.hidesDockIconKey) private var hidesDockIcon = false
+    /// 로그인 항목이 실제로 들어가 있는가. 창을 열 때와 토글을 바꾼 뒤 다시 읽는다.
+    @State private var loginItemEnabled = MenuBarPresence.isLoginItemEnabled
+
+    /// 저장된 값이 켜져 있어도 시스템 설정에서 지웠거나 껐으면 꺼진 것으로 보인다. 그때 켜면 다시
+    /// 넣고, 시스템 설정에서 끈 것이면 그 자리를 연다. 앱이 대신 켤 수 없다.
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding {
+            launchesAtLogin && loginItemEnabled
+        } set: { isOn in
+            launchesAtLogin = isOn
+            if isOn { MenuBarPresence.openLoginItemSettingsIfNeeded() }
+            let sync = MenuBarPresence.requestLoginItemSync(userChanged: true)
+            Task {
+                await sync.value
+                loginItemEnabled = MenuBarPresence.isLoginItemEnabled
+            }
+        }
+    }
 
     var body: some View {
         Form {
@@ -41,7 +59,7 @@ struct SettingsView: View {
                 }
                 // 메뉴 막대에 두지 않으면 둘 다 꺼진 것으로 친다 (`UpdatePreferences`). 고른 값은
                 // 남겨 두고 꺼진 것처럼 보인다. 메뉴 막대를 다시 켜면 고른 대로 돌아온다.
-                Toggle(isOn: staysInMenuBar ? $launchesAtLogin : .constant(false)) {
+                Toggle(isOn: staysInMenuBar ? launchAtLoginBinding : .constant(false)) {
                     Text("로그인 시 자동 실행")
                     Text("Mac에 로그인하면 메뉴 막대에서 조용히 시작합니다")
                 }
@@ -62,18 +80,18 @@ struct SettingsView: View {
         .onChange(of: checksInBackground) {
             Task { await BackgroundUpdateCheck.sync() }
         }
+        // 메뉴 막대 토글은 앱 대리자가 맞춘다 (`MenuBarPresence.trackSettings`). 아이콘을 끌어내도 바뀐다.
+        // 메뉴 막대를 다시 켜면 앱 대리자가 로그인 항목을 넣는다. 끝난 뒤 실제 상태를 다시 읽는다.
         .onChange(of: staysInMenuBar) {
-            Task { await MenuBarPresence.syncLoginItem(userChanged: true) }
-            MenuBarPresence.applyActivationPolicy(hasWindow: model.isWindowOpen)
-        }
-        .onChange(of: launchesAtLogin) {
-            Task { await MenuBarPresence.syncLoginItem(userChanged: true) }
-        }
-        .onChange(of: hidesDockIcon) {
-            MenuBarPresence.applyActivationPolicy(hasWindow: model.isWindowOpen)
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                await MenuBarPresence.waitForLoginItemSync()
+                loginItemEnabled = MenuBarPresence.isLoginItemEnabled
+            }
         }
         // 설정 창만 떠 있어도 Dock 에 보여야 ⌘Tab 으로 돌아온다 (`MenuBarPresence.isSettingsOpen`).
         .onAppear {
+            loginItemEnabled = MenuBarPresence.isLoginItemEnabled
             MenuBarPresence.isSettingsOpen = true
             MenuBarPresence.applyActivationPolicy(hasWindow: model.isWindowOpen)
         }

@@ -46,8 +46,83 @@ enum MenuBarPresence {
         guard NSApp.activationPolicy() != policy else { return }
         NSApp.setActivationPolicy(policy)
         // 메뉴 막대에서 창을 열면 앱이 앞에 나오지 않은 채 창만 생긴다. 보통 앱으로 돌아갈 때 앞으로
-        // 가져와야 창이 다른 창 뒤에 숨지 않는다.
-        if policy == .regular, hasWindow { NSApp.activate() }
+        // 가져와야 창이 다른 창 뒤에 숨지 않는다. 설정 창도 같다.
+        if policy == .regular, hasWindow || isSettingsOpen { NSApp.activate() }
+    }
+
+    // MARK: - 설정이 바뀔 때
+
+    /// 메뉴 막대 설정 셋의 실제로 쓰이는 값 (`UpdatePreferences`).
+    struct Settings: Equatable {
+        var staysInMenuBar: Bool
+        var launchesAtLogin: Bool
+        var hidesDockIcon: Bool
+
+        static func current(_ store: UserDefaults = .standard) -> Settings {
+            Settings(
+                staysInMenuBar: UpdatePreferences.staysInMenuBar(store),
+                launchesAtLogin: UpdatePreferences.launchesAtLogin(store),
+                hidesDockIcon: UpdatePreferences.hidesDockIcon(store)
+            )
+        }
+    }
+
+    private static var lastSettings: Settings?
+    private static var defaultsObserver: NSObjectProtocol?
+
+    /// 설정이 바뀌면 로그인 항목과 Dock 을 맞춘다. 앱이 뜰 때 한 번 건다 (`AppDelegate`).
+    ///
+    /// **설정 창에 걸지 않는다.** 메뉴 막대 아이콘을 ⌘ 를 누른 채 끌어내도 "메뉴 막대에 두기" 가
+    /// 꺼진다 (`MenuBarExtra(isInserted:)`). 설정 창이 닫혀 있으면 아무도 맞추지 않아, 로그인 항목이
+    /// 남아 다음 로그인에 창이 튀어나왔다.
+    static func trackSettings(isWindowOpen: @escaping @MainActor () -> Bool) {
+        lastSettings = .current()
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                let now = Settings.current()
+                guard let before = lastSettings, before != now else { return }
+                lastSettings = now
+                if before.launchesAtLogin != now.launchesAtLogin {
+                    requestLoginItemSync(userChanged: true)
+                }
+                applyActivationPolicy(hasWindow: isWindowOpen())
+            }
+        }
+    }
+
+    /// 로그인 항목 맞추기를 차례로 돌린다.
+    ///
+    /// 토글을 빠르게 껐다 켜면 내리는 일(`unregister`, 기다림)이 다시 넣는 일보다 늦게 끝나 켜 둔
+    /// 설정에 로그인 항목이 없을 수 있다. 앞의 것이 끝난 뒤 그때 설정으로 다시 맞춘다.
+    private static var loginItemSync: Task<Void, Never>?
+
+    @discardableResult
+    static func requestLoginItemSync(userChanged: Bool) -> Task<Void, Never> {
+        let previous = loginItemSync
+        let task = Task {
+            await previous?.value
+            await syncLoginItem(userChanged: userChanged)
+        }
+        loginItemSync = task
+        return task
+    }
+
+    /// 지금 돌고 있는 로그인 항목 맞추기가 끝나길 기다린다.
+    static func waitForLoginItemSync() async {
+        await loginItemSync?.value
+    }
+
+    /// 로그인 항목이 실제로 들어가 있는가. 설정 창의 "로그인 시 자동 실행" 은 저장된 값이 아니라
+    /// 이것을 보인다. 시스템 설정에서 지우거나 끈 것을 켜진 것처럼 보이면 안 된다.
+    static var isLoginItemEnabled: Bool { SMAppService.mainApp.status == .enabled }
+
+    /// 시스템 설정에서 끈 로그인 항목은 앱이 다시 켤 수 없다. 사람이 켜도록 그 자리를 연다.
+    static func openLoginItemSettingsIfNeeded() {
+        if SMAppService.mainApp.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        }
     }
 
     // MARK: - 로그인 항목
