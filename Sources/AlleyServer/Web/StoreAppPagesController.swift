@@ -80,6 +80,7 @@ struct StoreAppPagesController: RouteCollection, Sendable {
                 page: try await request.pageContext(adminTab: .storeApp),
                 values: values ?? StoreAppFormValues(settings: settings),
                 icon: BrandingSlot.rows(for: [.appIcon], assets: assets).first,
+                menuBarIcon: BrandingSlot.rows(for: [.menuBarIcon], assets: assets).first,
                 base: StoreAppBaseBundle(
                     settings: settings,
                     bundled: base,
@@ -428,6 +429,8 @@ struct StoreAppPageContext: Encodable {
     var page: PageContext
     var values: StoreAppFormValues
     var icon: BrandingSlot?
+    /// 메뉴 막대 아이콘 (ADR-0090). 앱 아이콘 옆의 작은 칸이다.
+    var menuBarIcon: BrandingSlot?
     var base: StoreAppBaseBundle
     /// 번들에 박힐 서버 주소. 서버가 자기 것을 안다 (ADR-0044).
     var serverURL: String

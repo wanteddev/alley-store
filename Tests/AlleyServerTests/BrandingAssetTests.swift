@@ -104,6 +104,20 @@ struct BrandingAssetPathTests {
         #expect(BrandingController.kind(forFileName: "favicon.png") == .favicon)
         #expect(BrandingController.kind(forFileName: "app-icon.png") == .appIcon)
         #expect(BrandingController.kind(forFileName: "logo.png") == .logo)
+        #expect(BrandingController.kind(forFileName: "menu-bar-icon.png") == .menuBarIcon)
+    }
+
+    /// 기본 모양은 스토어 앱이 그린다. 서버가 기본 그림을 내주면 메타에 늘 주소가 실려
+    /// 스토어 앱이 올린 것과 기본을 가르지 못한다.
+    @Test("메뉴 막대 아이콘은 서버에 기본 그림이 없다")
+    func menuBarIconHasNoServerDefault() {
+        #expect(DefaultBranding.fileName(for: .menuBarIcon) == nil)
+        #expect(DefaultBranding.fileName(for: .appIcon) == "appIcon.png")
+        let slot = BrandingSlot.rows(for: [.menuBarIcon], assets: [:]).first
+        #expect(slot?.imageURL == nil)
+        #expect(slot?.isDefault == true)
+        #expect(slot?.summary == "기본 가게 모양")
+        #expect(slot?.rule == "atLeast:36")
     }
 
     @Test("모르는 이름과 확장자 없는 이름은 찾지 못한다")

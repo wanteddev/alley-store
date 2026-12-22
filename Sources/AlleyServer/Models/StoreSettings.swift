@@ -166,6 +166,8 @@ extension StoreSettings {
                 ?? base + DefaultBranding.path(for: .logo),
             appIconURL: absolute(assets[.appIcon])
                 ?? base + DefaultBranding.path(for: .appIcon),
+            // 기본으로 돌아가면 비운다. 기본 모양은 스토어 앱이 그린다 (`DefaultBranding.fileName`).
+            menuBarIconURL: absolute(assets[.menuBarIcon]),
             accentColor: accentColor,
             allowedEmailDomains: allowedEmailDomains,
             callbackURLScheme: callbackURLScheme,

@@ -15,6 +15,12 @@ public struct StoreMeta: Codable, Sendable, Equatable {
     /// 소개 화면처럼 "이 스토어의 앱" 을 보여주는 곳이고, Dock 아이콘은 번들 것이
     /// 그대로 쓰인다. 둘이 어긋나지 않게 출처를 하나로 둔다.
     public var appIconURL: String?
+    /// 메뉴 막대 아이콘 이미지 URL (ADR-0090). 관리자가 올리지 않았으면 nil 이고, 그때 스토어
+    /// 앱은 직접 그린 기본 가게 모양을 쓴다.
+    ///
+    /// 검은색과 투명만 쓴 정사각형 PNG 다. 스토어 앱은 이것을 템플릿 그림으로 그려 메뉴 막대
+    /// 밝기에 맞춘다. 이 값을 모르는 예전 서버에서도 nil 이다.
+    public var menuBarIconURL: String?
     /// 강조 색상 (`#RRGGBB`). 없으면 클라이언트 기본값.
     public var accentColor: String?
     /// 로그인 화면에 안내할 허용 도메인 목록. 실제 검증은 서버가 한다.
@@ -37,6 +43,7 @@ public struct StoreMeta: Codable, Sendable, Equatable {
         storeName: String,
         logoURL: String? = nil,
         appIconURL: String? = nil,
+        menuBarIconURL: String? = nil,
         accentColor: String? = nil,
         allowedEmailDomains: [String] = [],
         authorizationPath: String = APIPath.googleAuthorize,
@@ -48,6 +55,7 @@ public struct StoreMeta: Codable, Sendable, Equatable {
         self.storeName = storeName
         self.logoURL = logoURL
         self.appIconURL = appIconURL
+        self.menuBarIconURL = menuBarIconURL
         self.accentColor = accentColor
         self.allowedEmailDomains = allowedEmailDomains
         self.authorizationPath = authorizationPath

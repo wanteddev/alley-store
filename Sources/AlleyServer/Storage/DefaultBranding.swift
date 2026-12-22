@@ -27,7 +27,8 @@ enum DefaultBranding {
     static func data(for kind: BrandingAssetKind, in directory: DirectoryConfiguration) -> Data? {
         if let cached = cache.withLockedValue({ $0[kind] }) { return cached }
 
-        let path = directory.workingDirectory + directoryName + "/" + fileName(for: kind)
+        guard let name = fileName(for: kind) else { return nil }
+        let path = directory.workingDirectory + directoryName + "/" + name
         guard let data = FileManager.default.contents(atPath: path) else { return nil }
 
         cache.withLockedValue { $0[kind] = data }
@@ -36,11 +37,15 @@ enum DefaultBranding {
 
     /// `app-icon` 대신 `appIcon.png` 를 쓴다. 파일 이름은 사람이 폴더에서 보는
     /// 것이라 케이스에 맞춘 이름이 읽기 낫고, 주소로 쓰이지도 않는다.
-    static func fileName(for kind: BrandingAssetKind) -> String {
+    ///
+    /// 메뉴 막대 아이콘은 기본 파일이 없다. 기본 모양은 스토어 앱이 직접 그린다
+    /// (`MenuBarIcon`). 서버가 기본 그림을 내주면 스토어 앱이 올린 것과 기본을 가르지 못한다.
+    static func fileName(for kind: BrandingAssetKind) -> String? {
         switch kind {
         case .favicon: "favicon.png"
         case .logo: "logo.png"
         case .appIcon: "appIcon.png"
+        case .menuBarIcon: nil
         }
     }
 

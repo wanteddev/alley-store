@@ -370,6 +370,13 @@ code {
     align-self: flex-start;
 }
 
+/* 이름 줄 오른쪽에 붙는 작은 칸. 스토어 앱 화면의 메뉴 막대 아이콘이 그렇다.
+   앱 아이콘 다음으로 구성원 눈에 띄는 그림이라 같은 줄에 둔다. */
+.identity-aside {
+    flex: 0 1 22rem;
+    align-self: flex-start;
+}
+
 .identity-body .page-title {
     margin-bottom: var(--space-1);
 }
@@ -2598,6 +2605,11 @@ textarea.input {
     --icon-well-radius: var(--radius-icon);
     background-image: none;
     background-color: color-mix(in srgb, var(--bg) 60%, var(--surface));
+}
+
+/* 메뉴 막대 아이콘 자리. 투명한 부분이 그대로 드러나야 하므로 격자를 남기고 작게 둔다. */
+.icon-well-menu-bar {
+    --icon-well-size: 56px;
 }
 
 .icon-well:hover,

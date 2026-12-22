@@ -317,3 +317,54 @@ struct MenuBarNewAppsTests {
         #expect(fresh([installedApp], installed: [installedApp.bundleID: installed], seen: []).isEmpty)
     }
 }
+
+/// 메뉴 막대 아이콘 그림과 받아 둔 것 (ADR-0090).
+@Suite("메뉴 막대 아이콘")
+struct MenuBarIconTests {
+    private let server = URL(string: "https://store.example.com")!
+
+    @Test("기본 그림은 18pt 템플릿이다")
+    func defaultImageIsTemplate() {
+        let image = MenuBarIcon.defaultImage()
+        #expect(image.isTemplate)
+        #expect(image.size == NSSize(width: 18, height: 18))
+    }
+
+    @Test("올린 PNG 를 템플릿으로 바꾸고, 그림이 아니면 버린다")
+    func templateFromData() throws {
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        let image = try #require(MenuBarIcon.templateImage(from: png))
+        #expect(image.isTemplate)
+        #expect(image.size == MenuBarIcon.size)
+        #expect(MenuBarIcon.templateImage(from: Data("not an image".utf8)) == nil)
+    }
+
+    @Test("같은 주소면 다시 받지 않고, 바뀌면 받고, 비면 기본으로 돌아간다")
+    func syncDecision() {
+        let address = "https://store.example.com/branding/menu-bar-icon.png?v=1"
+        #expect(MenuBarIcon.sync(iconURL: address, cachedURL: address, hasCachedImage: true, server: server) == .keep)
+        #expect(MenuBarIcon.sync(iconURL: address, cachedURL: nil, hasCachedImage: false, server: server)
+            == .download(URL(string: address)!))
+        // 주소는 같아도 그림 파일이 없으면 다시 받는다.
+        #expect(MenuBarIcon.sync(iconURL: address, cachedURL: address, hasCachedImage: false, server: server)
+            == .download(URL(string: address)!))
+        #expect(MenuBarIcon.sync(
+            iconURL: "https://store.example.com/branding/menu-bar-icon.png?v=2",
+            cachedURL: address, hasCachedImage: true, server: server
+        ) == .download(URL(string: "https://store.example.com/branding/menu-bar-icon.png?v=2")!))
+        // 관리자가 지웠거나 예전 서버라 필드가 없다.
+        #expect(MenuBarIcon.sync(iconURL: nil, cachedURL: address, hasCachedImage: true, server: server) == .useDefault)
+        #expect(MenuBarIcon.sync(iconURL: nil, cachedURL: nil, hasCachedImage: false, server: server) == .keep)
+    }
+
+    @Test("상대 주소는 서버 주소에 붙인다")
+    func relativeAddress() {
+        #expect(MenuBarIcon.sync(
+            iconURL: "/branding/menu-bar-icon.png?v=3", cachedURL: nil, hasCachedImage: false, server: server
+        ) == .download(URL(string: "https://store.example.com/branding/menu-bar-icon.png?v=3")!))
+    }
+}

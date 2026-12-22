@@ -231,6 +231,7 @@ final class StoreModel {
             let meta = try await probe.meta()
             // 백그라운드 확인이 로그인이 풀렸다고 알릴 때 쓴다 (ADR-0088).
             UpdatePreferences.rememberStoreName(meta.storeName)
+            Task { await syncMenuBarIcon(meta, server: server) }
             probe.token = credentials.token(for: server)
             client = probe
 
@@ -374,6 +375,10 @@ final class StoreModel {
                 .sorted { $0.name < $1.name }
             installed = scanned
             lastCheckedAt = .now
+            // 관리자가 메뉴 막대 아이콘을 바꿨을 수 있다. 떠 있는 동안에도 다시 띄우지 않고 받는다.
+            Task { [client] in
+                if let meta = try? await client.meta() { await syncMenuBarIcon(meta, server: client.server) }
+            }
             // 본 앱 기억이 아예 없으면 지금 목록을 기억해 둔다. 처음 받은 목록을 통째로 새 앱이라
             // 하면 거짓말이다 (`NewAppsNotice.plan`). 이미 있으면 여기서 더하지 않는다. 창이 없을
             // 때 읽은 목록은 사람이 본 것이 아니다 (`markCatalogSeen`).
@@ -685,6 +690,52 @@ final class StoreModel {
         ClientIdentity.setWindowOpen(isWindowOpen)
         // 메뉴 막대에 두는 중이면 마지막 창을 닫을 때 Dock 에서 빠진다.
         MenuBarPresence.applyActivationPolicy(hasWindow: isWindowOpen)
+    }
+
+    // MARK: - 메뉴 막대 아이콘
+
+    /// 관리자가 올린 메뉴 막대 아이콘. nil 이면 기본 가게 모양이다 (ADR-0090).
+    ///
+    /// 받아 둔 것으로 시작한다. 로그인할 때 뜨면 네트워크보다 먼저 메뉴 막대에 그려진다.
+    private(set) var menuBarIcon: NSImage? = MenuBarIcon.loadCached()
+
+    /// 메타가 말하는 메뉴 막대 아이콘에 맞춘다. 같은 주소면 다시 받지 않는다.
+    ///
+    /// **받지 못하면 지금 그림을 그대로 둔다.** 받아 둔 것이 없으면 기본 그림이다. 잠깐 끊긴
+    /// 것 때문에 올린 아이콘이 기본으로 돌아갔다가 다시 바뀌면 사람은 무엇이 바뀌었나 찾는다.
+    func syncMenuBarIcon(_ meta: StoreMeta, server: URL) async {
+        let cachedURL = UserDefaults.standard.string(forKey: MenuBarIcon.cachedURLKey)
+        switch MenuBarIcon.sync(
+            iconURL: meta.menuBarIconURL, cachedURL: cachedURL, hasCachedImage: menuBarIcon != nil, server: server
+        ) {
+        case .keep:
+            return
+        case .useDefault:
+            MenuBarIcon.clear()
+            menuBarIcon = nil
+            MenuBarPresence.log.notice("메뉴 막대 아이콘을 기본 그림으로 되돌립니다")
+        case .download(let url):
+            do {
+                let (data, response) = try await URLSession.shared.data(from: url)
+                guard (response as? HTTPURLResponse)?.statusCode == 200,
+                      let image = MenuBarIcon.templateImage(from: data)
+                else { throw URLError(.cannotDecodeContentData) }
+                menuBarIcon = image
+                MenuBarPresence.log.notice("메뉴 막대 아이콘을 받았습니다")
+                // 남기지 못해도 이번 실행은 받은 그림을 쓴다. 다음 실행에 다시 받는다.
+                do {
+                    try MenuBarIcon.save(data, from: meta.menuBarIconURL ?? url.absoluteString)
+                } catch {
+                    MenuBarPresence.log.error(
+                        "메뉴 막대 아이콘을 남기지 못했습니다 [\(error.localizedDescription, privacy: .public)]"
+                    )
+                }
+            } catch {
+                MenuBarPresence.log.error(
+                    "메뉴 막대 아이콘을 받지 못해 지금 그림을 씁니다 [\(error.localizedDescription, privacy: .public)]"
+                )
+            }
+        }
     }
 
     // MARK: - 창이 없을 때의 알림

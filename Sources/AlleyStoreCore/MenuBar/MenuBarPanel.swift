@@ -27,26 +27,27 @@ extension StoreModel {
 
 /// 메뉴 막대의 아이콘 (ADR-0090).
 ///
-/// 메뉴 막대 자리에는 그림 하나와 글자 하나 정도만 그려진다. 색은 대개 무시되고 단색으로
-/// 그려진다. 그래서 업데이트가 있으면 채운 가방과 수, 로그인이 풀렸으면 빈 가방과 점으로
-/// 모양부터 가른다.
+/// 메뉴 막대 자리에는 그림 하나와 글자 하나 정도만 그려진다. 그림은 템플릿이라 메뉴 막대
+/// 밝기에 맞춰 시스템이 칠한다 (`MenuBarIcon`). 업데이트나 새 앱이 있으면 옆에 수를, 로그인이
+/// 풀렸으면 점을 붙인다.
 struct MenuBarLabel: View {
     @Environment(StoreModel.self) private var model
 
     var body: some View {
+        let icon = Image(nsImage: model.menuBarIcon ?? MenuBarIcon.defaultImage())
         switch model.menuBarBadge {
         case .none:
-            Image(systemName: "bag")
+            icon
         case .count(let count):
             // 메뉴 막대에는 HStack 이 그림과 글자를 나란히 그린다.
             HStack(spacing: 2) {
-                Image(systemName: "bag.fill")
-                Text(count > 99 ? "99+" : "\(count)")
+                icon
+                Text(MenuBarStatus.countText(count))
             }
         case .signedOut:
             // 숫자 자리에 점 하나. 메뉴 막대가 색을 지우면 회색 점으로라도 남는다.
             HStack(spacing: 2) {
-                Image(systemName: "bag")
+                icon
                 Text("•").foregroundStyle(.orange)
             }
         }
