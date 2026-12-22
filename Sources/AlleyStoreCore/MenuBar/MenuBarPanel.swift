@@ -185,18 +185,14 @@ private struct SignedInPanel: View {
                         if !updates.isEmpty {
                             PanelSection(title: "업데이트") {
                                 ForEach(updates) { app in
-                                    UpdateRow(app: app)
+                                    UpdateRow(app: app) { show(app) }
                                 }
                             }
                         }
                         if !newApps.isEmpty {
                             PanelSection(title: "새 앱") {
                                 ForEach(newApps) { app in
-                                    NewAppRow(app: app) {
-                                        // 공유 링크·알림과 같은 길로 그 앱을 연다 (ADR-0072).
-                                        AppLinkInbox.shared.receive(app.id)
-                                        openStore()
-                                    }
+                                    NewAppRow(app: app) { show(app) }
                                 }
                             }
                         }
@@ -229,6 +225,32 @@ private struct SignedInPanel: View {
             PanelFooter(checked: model.lastCheckedAt)
         }
     }
+
+    /// 줄을 누르면 창을 열고 그 앱 상세로 간다. 공유 링크·알림과 같은 길이다 (ADR-0072).
+    private func show(_ app: AppDTO) {
+        AppLinkInbox.shared.receive(app.id)
+        openStore()
+    }
+}
+
+/// 줄의 아이콘과 이름 부분. 누르면 그 앱 상세로 간다. 오른쪽 버튼은 따로 눌린다.
+private struct RowLink<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: Label
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                label
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .opacity(isHovered ? 0.7 : 1)
+    }
 }
 
 /// 패널 안의 구역 하나. 작은 회색 제목 아래 줄들.
@@ -252,23 +274,25 @@ private struct PanelSection<Content: View>: View {
 private struct UpdateRow: View {
     @Environment(StoreModel.self) private var model
     let app: AppDTO
+    let show: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            AppIcon(app: app, size: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(app.name)
+            RowLink(action: show) {
+                AppIcon(app: app, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(app.name)
+                        .lineLimit(1)
+                    Text(MenuBarStatus.versionLine(
+                        installed: model.installed[app.bundleID]?.shortVersion,
+                        released: app.latestReleasedVersion?.shortVersion ?? "",
+                        isRunning: AutoUpdate.isRunning(bundleID: app.bundleID)
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Text(MenuBarStatus.versionLine(
-                    installed: model.installed[app.bundleID]?.shortVersion,
-                    released: app.latestReleasedVersion?.shortVersion ?? "",
-                    isRunning: AutoUpdate.isRunning(bundleID: app.bundleID)
-                ))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                }
             }
-            Spacer()
             InstallButton(app: app)
         }
         .padding(.horizontal, 14)
@@ -276,29 +300,28 @@ private struct UpdateRow: View {
     }
 }
 
-/// 새 앱 한 줄. 받기 전에 무엇인지 보게 창에서 연다.
+/// 새 앱 한 줄. 버튼으로 바로 받고, 줄을 누르면 창에서 무엇인지 본다.
 private struct NewAppRow: View {
     let app: AppDTO
     let show: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            AppIcon(app: app, size: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(app.name)
-                    .lineLimit(1)
-                if let summary = app.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-                    Text(summary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            RowLink(action: show) {
+                AppIcon(app: app, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(app.name)
                         .lineLimit(1)
+                    if let summary = app.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
-            Spacer()
-            Button("보기", action: show)
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+            // 목록의 버튼을 그대로 쓴다. 진행 표시와 설치 뒤 "열기" 도 그쪽이 그린다.
+            InstallButton(app: app)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 4)
