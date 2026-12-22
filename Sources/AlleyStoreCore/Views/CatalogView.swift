@@ -15,13 +15,6 @@ struct CatalogView: View {
     @State private var search = ""
     /// 고른 정렬. 다음에 켰을 때도 그대로 둔다. 매번 다시 고르게 하면 고르지 않는다.
     @AppStorage("catalogSort") private var sort: CatalogSort = .name
-    /// 계정 메뉴의 "앱 자동 업데이트". 이 맥에만 둔다 (ADR-0073).
-    @AppStorage(UpdatePreferences.appsKey) private var autoUpdatesApps = UpdatePreferences.defaultValue
-    /// 계정 메뉴의 "새 앱 출시 및 앱 업데이트 알림". 스토어 앱이 꺼져 있어도 업데이트, 새 앱,
-    /// 로그인이 풀린 것을 알린다 (이슈 #74, ADR-0088).
-    @AppStorage(UpdatePreferences.backgroundKey) private var checksInBackground = UpdatePreferences.defaultValue
-    /// 계정 메뉴의 "메뉴 막대에 두기" (ADR-0090).
-    @AppStorage(UpdatePreferences.menuBarKey) private var staysInMenuBar = UpdatePreferences.defaultValue
     /// 거를 분류. nil 이면 전부 보인다.
     @State private var categoryFilter: AppCategory?
     /// 이 창이 앞에 있는가. 최소화됐거나 스토어 앱이 뒤에 있으면 `.inactive` 다.
@@ -126,29 +119,8 @@ struct CatalogView: View {
                 Menu {
                     Text(user.email)
                     Divider()
-                    // 툴바의 새로 고침 자리를 공유에 내주고 여기로 옮겼다. 앱 메뉴의 같은
-                    // 항목과 같은 일을 하고, 바로 부를 때는 ⌘R 이 있다.
-                    //
-                    // 아래 "앱 자동 업데이트" 와 이름이 비슷해서, 한 번 누르는 이쪽은 무엇을
-                    // 확인하는지 앞에 적고 둘 다 설명을 붙인다.
-                    //
-                    // **설명은 항목 아래 회색 줄로 따로 둔다.** 레이블에 두 번째 `Text` 를 넣으면
-                    // 메뉴 부제목이 될 줄 알았는데, 그려지지 않고 줄 높이만 늘었다. 체크 항목은
-                    // 체크 표시까지 사라졌다. 이메일 줄처럼 `Text` 만 두면 누를 수 없는 회색
-                    // 줄로 그려진다.
-                    Button("스토어 업데이트 확인") {
-                        Task { await model.checkForUpdatesNow() }
-                    }
-                    .disabled(model.isLoading)
-                    Text("앱 목록과 스토어 앱 새 버전을 지금 확인합니다")
-                    Divider()
-                    // 켜두는 설정이라 체크로 보인다 (ADR-0073).
-                    Toggle("앱 자동 업데이트", isOn: $autoUpdatesApps)
-                    Text("실행 중이 아닌 앱을 자동으로 최신으로 받습니다")
-                    Toggle("새 앱 출시 및 앱 업데이트 알림", isOn: $checksInBackground)
-                    Text("스토어 앱을 닫아도 4시간마다 확인해 알려줍니다")
-                    Toggle("메뉴 막대에 두기", isOn: $staysInMenuBar)
-                    Text("로그인하면 메뉴 막대에서 시작해 새 앱과 업데이트를 보여 줍니다")
+                    // 고를 것은 설정 창에 모았다. 메뉴에는 설명을 붙일 자리가 마땅치 않다.
+                    SettingsLink { Text("설정…") }
                     Divider()
                     Button("로그아웃", action: model.signOut)
                 } label: {
@@ -164,13 +136,6 @@ struct CatalogView: View {
         // 최소화됐거나 다른 앱 뒤에 있을 때 읽은 목록도 같다. 앞으로 나올 때 기억한다.
         .onAppear(perform: markSeenIfWatched)
         .onChange(of: controlActiveState) { _, _ in markSeenIfWatched() }
-        .onChange(of: checksInBackground) {
-            Task { await BackgroundUpdateCheck.sync() }
-        }
-        // 창에서 바꾸므로 창은 떠 있다. Dock 은 창을 닫을 때 정해진다.
-        .onChange(of: staysInMenuBar) {
-            Task { await MenuBarPresence.syncLoginItem(userChanged: true) }
-        }
         // 방금 한 일을 아래쪽 가운데에 잠깐 띄운다 (`StoreModel.announce`). 툴바 상태 칸에
         // 회색 글자로 두면 눈에 안 띄고, 사라지지 않아 언제 일인지 알 수 없었다. 위쪽에
         // 띄우면 상세의 앱 이름을 가린다.

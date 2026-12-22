@@ -4,13 +4,15 @@ import ServiceManagement
 
 /// 메뉴 막대에 상주하는 방식 (ADR-0090).
 ///
-/// "메뉴 막대에 두기" 를 켜면 셋이 함께 바뀐다.
+/// 설정 창의 메뉴 막대 토글 셋이 이것을 정한다.
 ///
-/// - 맥에 로그인할 때 스토어 앱이 뜬다 (`SMAppService.mainApp`). 그렇게 뜨면 창을 열지 않는다
-/// - 창이 없으면 Dock 에 보이지 않는다 (`.accessory`). 창을 열면 보통 앱(`.regular`)으로 돌아간다
-/// - 메뉴 막대 아이콘이 뜬다 (`AlleyStoreApp` 의 `MenuBarExtra`)
+/// - "메뉴 막대에 두기": 메뉴 막대 아이콘이 뜨고(`AlleyStoreApp` 의 `MenuBarExtra`), 창이 없으면
+///   Dock 에 보이지 않는다 (`.accessory`). 창을 열면 보통 앱(`.regular`)으로 돌아간다
+/// - "로그인 시 자동 실행": 맥에 로그인할 때 뜬다 (`SMAppService.mainApp`). 그렇게 뜨면 창을 열지 않는다
+/// - "Dock에서 숨기기": 창을 열어도 `.accessory` 로 둔다
 ///
-/// 끄면 셋 다 되돌린다. 창을 닫아도 앱이 끝나지 않는 것은 켜든 끄든 같다 (`AppDelegate`).
+/// 뒤의 둘은 메뉴 막대에 둘 때만 쓴다 (`UpdatePreferences`). 창을 닫아도 앱이 끝나지 않는 것은
+/// 켜든 끄든 같다 (`AppDelegate`).
 @MainActor
 enum MenuBarPresence {
     /// `log stream --predicate 'category == "menu-bar"'` 로 이것만 본다.
@@ -22,14 +24,25 @@ enum MenuBarPresence {
     // MARK: - Dock
 
     /// 메뉴 막대에 두는 동안 창이 없으면 Dock 에서 뺀다. 창이 있으면 보통 앱이다. 창이 떠 있는데
-    /// Dock 에 없으면 ⌘Tab 으로도 돌아갈 수 없다.
-    nonisolated static func activationPolicy(staysInMenuBar: Bool, hasWindow: Bool) -> NSApplication.ActivationPolicy {
-        staysInMenuBar && !hasWindow ? .accessory : .regular
+    /// Dock 에 없으면 ⌘Tab 으로도 돌아갈 수 없다. 그래도 Dock 에서 숨기기로 했으면 늘 뺀다.
+    nonisolated static func activationPolicy(
+        staysInMenuBar: Bool, hidesDockIcon: Bool, hasWindow: Bool
+    ) -> NSApplication.ActivationPolicy {
+        guard staysInMenuBar else { return .regular }
+        return hidesDockIcon || !hasWindow ? .accessory : .regular
     }
+
+    /// 설정 창이 떠 있는가 (`SettingsView`). 스토어 창은 아니지만 Dock 을 정할 때는 창으로 친다.
+    /// 설정 창만 떠 있는데 Dock 에 없으면 ⌘Tab 으로 돌아갈 수 없다.
+    static var isSettingsOpen = false
 
     /// 지금 설정과 창 상태에 맞게 Dock 에 보일지 정한다. 창이 열리고 닫힐 때와 설정을 바꿀 때 부른다.
     static func applyActivationPolicy(hasWindow: Bool) {
-        let policy = activationPolicy(staysInMenuBar: UpdatePreferences.staysInMenuBar(), hasWindow: hasWindow)
+        let policy = activationPolicy(
+            staysInMenuBar: UpdatePreferences.staysInMenuBar(),
+            hidesDockIcon: UpdatePreferences.hidesDockIcon(),
+            hasWindow: hasWindow || isSettingsOpen
+        )
         guard NSApp.activationPolicy() != policy else { return }
         NSApp.setActivationPolicy(policy)
         // 메뉴 막대에서 창을 열면 앱이 앞에 나오지 않은 채 창만 생긴다. 보통 앱으로 돌아갈 때 앞으로
@@ -83,7 +96,7 @@ enum MenuBarPresence {
     /// 뜰 때(`userChanged == false`)는 처음 한 번만 넣는다. 그 뒤로는 상태만 읽고, 꺼 두었으면 내린다.
     static func syncLoginItem(userChanged: Bool, _ store: UserDefaults = .standard) async {
         let service = SMAppService.mainApp
-        let isOn = UpdatePreferences.staysInMenuBar(store)
+        let isOn = UpdatePreferences.launchesAtLogin(store)
         if service.status == .enabled { store.set(true, forKey: loginItemRegisteredKey) }
         let mayRegister = userChanged || !store.bool(forKey: loginItemRegisteredKey)
         switch loginItemAction(isOn: isOn, status: service.status, mayRegister: mayRegister) {
@@ -154,16 +167,21 @@ enum MenuBarPresence {
     ///
     /// **메뉴 막대에 두지 않으면 언제나 창을 띄운다.** 창 없이 뜨면 Dock 에만 있는 앱이 된다.
     ///
+    /// **로그인 시 자동 실행을 껐으면 로그인 직후라도 창을 띄운다.** 그때 뜬 앱은 사람이 직접 띄운
+    /// 것이다. 창 없이 자기 업데이트하고 다시 뜬 것은 자동 실행과 상관없이 창 없이 시작한다.
+    ///
     /// **로그인 세션 시각은 조금 앞서도 받는다.** 세션 기록과 로그인 항목 실행 중 어느 쪽이
     /// 먼저인지 정해져 있지 않다. 시계가 크게 틀어진 것(1분 넘게 앞섬)만 믿지 않는다.
     nonisolated static func quietLaunchReason(
         staysInMenuBar: Bool,
+        launchesAtLogin: Bool,
         loginItemEvent: Bool,
         quietRelaunch: Bool,
         sinceLogin: TimeInterval?
     ) -> QuietLaunchReason? {
         guard staysInMenuBar else { return nil }
         if quietRelaunch { return .quietRelaunch }
+        guard launchesAtLogin else { return nil }
         if loginItemEvent { return .loginItemEvent }
         if let sinceLogin, sinceLogin > -60, sinceLogin < loginGrace { return .loginSession }
         return nil
@@ -249,6 +267,7 @@ enum MenuBarPresence {
         let sinceLogin = latestConsoleLogin(loginRecords(), user: NSUserName()).map { now.timeIntervalSince($0) }
         guard let reason = quietLaunchReason(
             staysInMenuBar: UpdatePreferences.staysInMenuBar(),
+            launchesAtLogin: UpdatePreferences.launchesAtLogin(),
             loginItemEvent: isLoginItemLaunch(event),
             quietRelaunch: takeQuietRelaunch(now: now),
             sinceLogin: sinceLogin

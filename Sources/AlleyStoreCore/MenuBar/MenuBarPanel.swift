@@ -140,7 +140,10 @@ struct MenuBarPanel: View {
         // 로그인 직후 창 없이 시작했어도 사람이 연 창은 닫지 않는다.
         MenuBarPresence.cancelFirstWindowSuppression()
         NSApp.activate()
-        if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
+        // 설정 창도 떠 있을 수 있다. 장면 ID 로 시작하는 스토어 창만 찾는다.
+        if let window = NSApp.windows.first(where: {
+            $0.isVisible && $0.identifier?.rawValue.hasPrefix(storeWindowID) == true
+        }) {
             window.makeKeyAndOrderFront(nil)
         } else {
             openWindow(id: storeWindowID)
@@ -331,6 +334,7 @@ private struct NewAppRow: View {
 /// 패널 맨 아래. 언제 확인했는지와 종료.
 private struct PanelFooter: View {
     let checked: Date?
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         HStack {
@@ -343,6 +347,13 @@ private struct PanelFooter: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             Spacer()
+            // 메뉴 막대에서는 앱이 앞에 있지 않다. 앞으로 가져와야 설정 창이 다른 창 뒤에 숨지 않는다.
+            Button("설정…") {
+                NSApp.activate()
+                openSettings()
+            }
+            .buttonStyle(.borderless)
+            .font(.caption)
             Button("종료") { NSApp.terminate(nil) }
                 .buttonStyle(.borderless)
                 .font(.caption)

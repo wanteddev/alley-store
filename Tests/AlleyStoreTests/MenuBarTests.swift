@@ -67,10 +67,36 @@ struct MenuBarStatusTests {
 struct MenuBarPresenceTests {
     @Test("메뉴 막대에 두는 동안 창이 없을 때만 Dock 에서 뺀다")
     func activationPolicy() {
-        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: true, hasWindow: false) == .accessory)
-        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: true, hasWindow: true) == .regular)
-        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: false, hasWindow: false) == .regular)
-        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: false, hasWindow: true) == .regular)
+        func policy(stays: Bool, hides: Bool = false, window: Bool) -> NSApplication.ActivationPolicy {
+            MenuBarPresence.activationPolicy(staysInMenuBar: stays, hidesDockIcon: hides, hasWindow: window)
+        }
+        #expect(policy(stays: true, window: false) == .accessory)
+        #expect(policy(stays: true, window: true) == .regular)
+        #expect(policy(stays: false, window: false) == .regular)
+        #expect(policy(stays: false, window: true) == .regular)
+    }
+
+    @Test("Dock 에서 숨기면 창이 있어도 뺀다. 메뉴 막대에 두지 않으면 숨기지 않는다")
+    func hidesDockIcon() {
+        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: true, hidesDockIcon: true, hasWindow: true) == .accessory)
+        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: false, hidesDockIcon: true, hasWindow: true) == .regular)
+        #expect(MenuBarPresence.activationPolicy(staysInMenuBar: false, hidesDockIcon: true, hasWindow: false) == .regular)
+    }
+
+    @Test("자동 실행과 Dock 숨기기는 메뉴 막대에 둘 때만 켜진 것으로 친다")
+    func dependentPreferences() {
+        let store = defaults()
+        // 처음에는 메뉴 막대에 두고, 자동 실행은 켜고, Dock 은 숨기지 않는다.
+        #expect(UpdatePreferences.launchesAtLogin(store))
+        #expect(!UpdatePreferences.hidesDockIcon(store))
+        store.set(true, forKey: UpdatePreferences.hidesDockIconKey)
+        #expect(UpdatePreferences.hidesDockIcon(store))
+        store.set(false, forKey: UpdatePreferences.menuBarKey)
+        #expect(!UpdatePreferences.launchesAtLogin(store))
+        #expect(!UpdatePreferences.hidesDockIcon(store))
+        store.set(true, forKey: UpdatePreferences.menuBarKey)
+        store.set(false, forKey: UpdatePreferences.launchAtLoginKey)
+        #expect(!UpdatePreferences.launchesAtLogin(store))
     }
 
     @Test("켜면 등록하고 끄면 내린다. 이미 그 상태면 아무것도 하지 않는다")
@@ -131,10 +157,12 @@ struct MenuBarPresenceTests {
     @Test("메뉴 막대에 두면 로그인 항목 표시, 로그인 직후, 창 없이 다시 뜬 것은 창 없이 시작한다")
     func quietLaunchReasons() {
         func reason(
-            stays: Bool = true, event: Bool = false, relaunch: Bool = false, since: TimeInterval? = nil
+            stays: Bool = true, atLogin: Bool = true, event: Bool = false, relaunch: Bool = false,
+            since: TimeInterval? = nil
         ) -> MenuBarPresence.QuietLaunchReason? {
             MenuBarPresence.quietLaunchReason(
-                staysInMenuBar: stays, loginItemEvent: event, quietRelaunch: relaunch, sinceLogin: since
+                staysInMenuBar: stays, launchesAtLogin: atLogin, loginItemEvent: event,
+                quietRelaunch: relaunch, sinceLogin: since
             )
         }
         #expect(reason(event: true) == .loginItemEvent)
@@ -151,6 +179,10 @@ struct MenuBarPresenceTests {
         #expect(reason(since: -120) == nil)
         // 메뉴 막대에 두지 않으면 언제나 창을 띄운다.
         #expect(reason(stays: false, event: true, relaunch: true, since: 10) == nil)
+        // 자동 실행을 껐으면 로그인 직후라도 사람이 띄운 것이다. 자기 업데이트는 그대로 창 없이.
+        #expect(reason(atLogin: false, event: true) == nil)
+        #expect(reason(atLogin: false, since: 20) == nil)
+        #expect(reason(atLogin: false, relaunch: true) == .quietRelaunch)
     }
 
     @Test("이 사용자의 console 로그인 가운데 마지막 것을 세션 시작으로 본다")

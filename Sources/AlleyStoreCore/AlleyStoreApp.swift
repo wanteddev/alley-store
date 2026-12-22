@@ -14,7 +14,7 @@ public struct AlleyStoreApp: App {
     /// 하므로 창보다 오래 사는 자리에 둔다 (`StoreModel.start`).
     private var model: StoreModel { appDelegate.model }
 
-    /// 계정 메뉴의 "메뉴 막대에 두기". 끄면 아이콘이 사라진다.
+    /// 설정 창의 "메뉴 막대에 두기". 끄면 아이콘이 사라진다.
     @AppStorage(UpdatePreferences.menuBarKey) private var staysInMenuBar = UpdatePreferences.defaultValue
 
     public init() {}
@@ -29,20 +29,30 @@ public struct AlleyStoreApp: App {
             // 새 창을 여러 개 띄울 이유가 없다. 상태가 하나뿐이라 창만 늘어난다.
             CommandGroup(replacing: .newItem) {}
 
+            // 시스템이 넣는 항목은 앱의 언어를 따른다. 이 앱 번들에는 언어 묶음이 없어 영어
+            // ("Settings…")로 나온다. 다른 항목과 같은 한국어로 직접 둔다.
+            CommandGroup(replacing: .appSettings) {
+                SettingsLink { Text("설정…") }
+                    .keyboardShortcut(",")
+            }
+
             // 맥 앱이 자기를 갱신하는 자리는 앱 메뉴다. 사람들이 거기서 찾는다.
             // 목록 위의 배너는 새 버전이 있을 때만 나오므로, 없을 때 "지금 최신인가"
             // 를 확인할 길이 그것 말고는 없었다.
             CommandGroup(after: .appInfo) {
-                // 계정 메뉴의 같은 항목과 이름을 맞춘다. "앱 자동 업데이트" 와 헷갈리지 않게
-                // 무엇을 확인하는지 앞에 적는다.
+                // "앱 자동 업데이트" 와 헷갈리지 않게 무엇을 확인하는지 앞에 적는다.
                 Button("스토어 업데이트 확인") {
                     Task { await model.checkForUpdatesNow() }
                 }
-                // 툴바의 새로 고침 버튼을 공유에 내주고 계정 메뉴로 옮겼다. 한 번 더 눌러야
-                // 하는 자리라 바로 부르는 길을 남긴다. 맥 앱의 새로 고침은 ⌘R 이다.
+                // 툴바의 새로 고침 버튼을 공유에 내주고 여기만 남았다. 맥 앱의 새로 고침은 ⌘R 이다.
                 .keyboardShortcut("r")
                 .disabled(model.isLoading)
             }
+        }
+
+        Settings {
+            SettingsView()
+                .environment(model)
         }
 
         // 패널 모양(.window)으로 띄운다. 메뉴 모양은 줄 안에 버튼을 둘 수 없다.
