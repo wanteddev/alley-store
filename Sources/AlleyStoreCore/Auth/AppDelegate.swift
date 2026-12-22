@@ -31,16 +31,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 업데이트 알림을 눌러 앱이 켜졌으면 그 응답이 실행 직후에 온다. 그 전에 받을
         // 자리를 걸어둬야 한다 (이슈 #74).
         UNUserNotificationCenter.current().delegate = self
+        // 로그인할 때 떴으면 창 없이 메뉴 막대로만 시작한다 (ADR-0090). 여기서 먼저 정해야 Dock
+        // 아이콘이 뜨지 않는다. 앱을 연 이벤트는 아직 없어 세션 시각과 자기 업데이트 표시만 본다.
+        MenuBarPresence.noteLaunch(nil)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installURLHandler()
         BackgroundUpdateCheck.clearDeliveredNotice()
-        // 로그인할 때 떴으면 창 없이 메뉴 막대로만 시작한다 (ADR-0090). 앱을 연 이벤트는
-        // 이때 읽을 수 있다.
+        // 앱을 연 이벤트는 이때 읽을 수 있다. 로그인 항목 표시가 있으면 여기서 창 없이 시작한다.
         MenuBarPresence.noteLaunch(NSAppleEventManager.shared().currentAppleEvent)
         model.start()
         Task { await MenuBarPresence.syncLoginItem(userChanged: false) }
+    }
+
+    /// 떠 있는 앱을 Dock·Finder 에서 다시 열었다. 창은 SwiftUI 가 연다. 창 없이 시작한 직후라도
+    /// 사람이 연 창이므로 닫지 않게 한다 (`MenuBarPresence.cancelFirstWindowSuppression`).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MenuBarPresence.cancelFirstWindowSuppression()
+        return true
     }
 
     /// 마지막 창을 닫아도 끝내지 않는다. 메뉴 막대에 두든 아니든 30분 주기가 창 없이 돈다

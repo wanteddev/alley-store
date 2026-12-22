@@ -136,6 +136,8 @@ struct MenuBarPanel: View {
     ///
     /// 창 장면은 부를 때마다 창을 하나 더 만든다. 이 앱은 창이 하나여야 한다 (`AlleyStoreApp`).
     private func openStore() {
+        // 로그인 직후 창 없이 시작했어도 사람이 연 창은 닫지 않는다.
+        MenuBarPresence.cancelFirstWindowSuppression()
         NSApp.activate()
         if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
             window.makeKeyAndOrderFront(nil)

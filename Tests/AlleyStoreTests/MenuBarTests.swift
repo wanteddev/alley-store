@@ -117,6 +117,54 @@ struct MenuBarPresenceTests {
         #expect(!MenuBarPresence.takeQuietRelaunch(now: now.addingTimeInterval(-60), store))
     }
 
+    @Test("메뉴 막대에 두면 로그인 항목 표시, 로그인 직후, 창 없이 다시 뜬 것은 창 없이 시작한다")
+    func quietLaunchReasons() {
+        func reason(
+            stays: Bool = true, event: Bool = false, relaunch: Bool = false, since: TimeInterval? = nil
+        ) -> MenuBarPresence.QuietLaunchReason? {
+            MenuBarPresence.quietLaunchReason(
+                staysInMenuBar: stays, loginItemEvent: event, quietRelaunch: relaunch, sinceLogin: since
+            )
+        }
+        #expect(reason(event: true) == .loginItemEvent)
+        #expect(reason(relaunch: true) == .quietRelaunch)
+        // SMAppService 로그인 항목에는 표시가 실리지 않는다. 로그인 직후면 창 없이 시작한다.
+        #expect(reason(since: 20) == .loginSession)
+        #expect(reason(since: 179) == .loginSession)
+        // 세션 기록이 조금 늦게 남아도 받는다.
+        #expect(reason(since: -5) == .loginSession)
+        // 사람이 나중에 직접 띄우면 창을 띄운다.
+        #expect(reason(since: 180) == nil)
+        #expect(reason(since: 3600) == nil)
+        #expect(reason(since: nil) == nil)
+        #expect(reason(since: -120) == nil)
+        // 메뉴 막대에 두지 않으면 언제나 창을 띄운다.
+        #expect(reason(stays: false, event: true, relaunch: true, since: 10) == nil)
+    }
+
+    @Test("이 사용자의 console 로그인 가운데 마지막 것을 세션 시작으로 본다")
+    func consoleLogin() {
+        let base = Date(timeIntervalSince1970: 1_000_000)
+        let records = [
+            MenuBarPresence.LoginRecord(user: "me", line: "console", isUserProcess: true, time: base),
+            MenuBarPresence.LoginRecord(user: "me", line: "console", isUserProcess: true, time: base.addingTimeInterval(600)),
+            // 터미널은 맥에 로그인한 것이 아니다.
+            MenuBarPresence.LoginRecord(user: "me", line: "ttys000", isUserProcess: true, time: base.addingTimeInterval(900)),
+            MenuBarPresence.LoginRecord(user: "other", line: "console", isUserProcess: true, time: base.addingTimeInterval(1200)),
+            MenuBarPresence.LoginRecord(user: "me", line: "console", isUserProcess: false, time: base.addingTimeInterval(1500)),
+        ]
+        #expect(MenuBarPresence.latestConsoleLogin(records, user: "me") == base.addingTimeInterval(600))
+        #expect(MenuBarPresence.latestConsoleLogin(records, user: "nobody") == nil)
+    }
+
+    @Test("이 맥의 로그인 기록을 읽는다")
+    func readsLoginRecords() {
+        // 시험 기기에 따라 기록이 비어 있을 수 있다. 읽다가 죽지 않고 값이 말이 되는지만 본다.
+        for record in MenuBarPresence.loginRecords() where record.isUserProcess {
+            #expect(record.time.timeIntervalSince1970 > 0)
+        }
+    }
+
     private func openEvent(loginItem: Bool) -> NSAppleEventDescriptor {
         let event = NSAppleEventDescriptor.appleEvent(
             withEventClass: AEEventClass(kCoreEventClass),

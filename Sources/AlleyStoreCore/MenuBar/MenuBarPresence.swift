@@ -120,8 +120,10 @@ enum MenuBarPresence {
 
     /// 이 실행을 띄운 Apple Event 가 로그인 항목으로 띄운 것인가.
     ///
-    /// 로그인 항목으로 뜨면 앱을 여는 이벤트(`kAEOpenApplication`)에 그렇다는 표시
-    /// (`keyAELaunchedAsLogInItem`)가 실린다. 사람이 직접 띄운 것과 가를 다른 공개된 길이 없다.
+    /// 옛 로그인 항목(`LSSharedFileList`)으로 뜨면 앱을 여는 이벤트(`kAEOpenApplication`)에 그렇다는
+    /// 표시(`keyAELaunchedAsLogInItem`)가 실린다. **`SMAppService.mainApp` 으로 뜬 실행에는 실리지
+    /// 않았다.** 재부팅 뒤 로그인 항목으로 뜬 스토어 앱이 창과 Dock 아이콘을 띄운 채 있었다. 그래서
+    /// 이것 하나로 정하지 않고 로그인 세션 시각과 함께 본다 (`quietLaunchReason`).
     nonisolated static func isLoginItemLaunch(_ event: NSAppleEventDescriptor?) -> Bool {
         guard let event,
               event.eventClass == AEEventClass(kCoreEventClass),
@@ -129,6 +131,81 @@ enum MenuBarPresence {
         else { return false }
         return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
             == OSType(keyAELaunchedAsLogInItem)
+    }
+
+    /// 로그인 세션이 시작된 뒤 이 시간 안에 뜬 실행은 로그인할 때 뜬 것으로 본다.
+    ///
+    /// 로그인 항목은 로그인 직후 차례로 뜨지만, 디스크가 느리거나 앱이 많으면 1분을 넘기기도 한다.
+    /// 길게 잡을수록 로그인 직후 사람이 직접 띄운 앱도 창 없이 뜬다. 3분으로 둔다.
+    nonisolated static let loginGrace: TimeInterval = 3 * 60
+
+    /// 창 없이 시작하는 까닭. 로그에 남긴다.
+    enum QuietLaunchReason: Equatable {
+        /// 앱을 연 이벤트에 로그인 항목 표시가 있었다.
+        case loginItemEvent
+        /// 로그인 세션이 시작된 직후에 떴다. 로그인 항목이나 "다시 로그인할 때 윈도우 다시 열기" 로
+        /// 되살아난 실행이 여기 든다.
+        case loginSession
+        /// 창 없이 자기 업데이트하고 다시 떴다 (`markQuietRelaunch`).
+        case quietRelaunch
+    }
+
+    /// 이 실행을 창 없이(메뉴 막대로만) 시작할지와 그 까닭. 창을 띄울 실행이면 nil 이다.
+    ///
+    /// **메뉴 막대에 두지 않으면 언제나 창을 띄운다.** 창 없이 뜨면 Dock 에만 있는 앱이 된다.
+    ///
+    /// **로그인 세션 시각은 조금 앞서도 받는다.** 세션 기록과 로그인 항목 실행 중 어느 쪽이
+    /// 먼저인지 정해져 있지 않다. 시계가 크게 틀어진 것(1분 넘게 앞섬)만 믿지 않는다.
+    nonisolated static func quietLaunchReason(
+        staysInMenuBar: Bool,
+        loginItemEvent: Bool,
+        quietRelaunch: Bool,
+        sinceLogin: TimeInterval?
+    ) -> QuietLaunchReason? {
+        guard staysInMenuBar else { return nil }
+        if quietRelaunch { return .quietRelaunch }
+        if loginItemEvent { return .loginItemEvent }
+        if let sinceLogin, sinceLogin > -60, sinceLogin < loginGrace { return .loginSession }
+        return nil
+    }
+
+    /// 로그인 기록 한 줄 (utmpx). 판단과 읽기를 나눠 시험하려고 둔다.
+    struct LoginRecord: Equatable {
+        var user: String
+        var line: String
+        var isUserProcess: Bool
+        var time: Date
+    }
+
+    /// 이 사용자가 화면(console)으로 마지막에 로그인한 시각. 없으면 nil.
+    ///
+    /// 터미널(`ttys000`)이나 원격 로그인은 맥에 로그인한 것이 아니다. console 줄만 본다.
+    nonisolated static func latestConsoleLogin(_ records: [LoginRecord], user: String) -> Date? {
+        records
+            .filter { $0.isUserProcess && $0.line == "console" && $0.user == user }
+            .map(\.time)
+            .max()
+    }
+
+    /// 로그인 기록을 읽는다 (`getutxent`). `who` 가 보여주는 그 기록이다.
+    nonisolated static func loginRecords() -> [LoginRecord] {
+        func text<T>(_ field: T) -> String {
+            withUnsafeBytes(of: field) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        }
+        var records: [LoginRecord] = []
+        setutxent()
+        defer { endutxent() }
+        while let entry = getutxent() {
+            let record = entry.pointee
+            records.append(LoginRecord(
+                user: text(record.ut_user),
+                line: text(record.ut_line),
+                isUserProcess: record.ut_type == USER_PROCESS,
+                time: Date(timeIntervalSince1970: TimeInterval(record.ut_tv.tv_sec)
+                    + TimeInterval(record.ut_tv.tv_usec) / 1_000_000)
+            ))
+        }
+        return records
     }
 
     // MARK: - 창 없이 자기 업데이트한 경우
@@ -155,25 +232,41 @@ enum MenuBarPresence {
         return elapsed >= 0 && elapsed < 120
     }
 
-    /// 로그인 항목으로 떴으면 그때 시각. 첫 창을 닫는 데 쓰고 한 번 쓰면 비운다.
+    /// 창 없이 시작하기로 했으면 그때 시각. 첫 창을 닫는 데 쓰고 한 번 쓰면 비운다.
     private static var loginLaunchAt: ContinuousClock.Instant?
 
-    /// 로그인 항목으로 뜬 것, 또는 창 없이 자기 업데이트하고 다시 뜬 것을 적어 둔다
-    /// (`AppDelegate`). 메뉴 막대에 두지 않기로 했으면 창을 연다.
-    static func noteLaunch(_ event: NSAppleEventDescriptor?) {
-        let quietRelaunch = takeQuietRelaunch()
-        guard UpdatePreferences.staysInMenuBar(), isLoginItemLaunch(event) || quietRelaunch else { return }
-        guard loginLaunchAt == nil else { return }
+    /// 창 없이 시작할지 이미 정했는가. 한 실행에 한 번만 정한다.
+    private static var decidedQuietLaunch = false
+
+    /// 창 없이 시작할 실행이면 그렇게 적어 두고 Dock 에서 뺀다 (`AppDelegate`).
+    ///
+    /// **두 번 부른다.** `applicationWillFinishLaunching` 에서 먼저 부르면 Dock 아이콘이 잠깐이라도
+    /// 뜨지 않는다. 그때는 앱을 연 이벤트가 아직 없어 세션 시각과 자기 업데이트 표시만 본다.
+    /// `applicationDidFinishLaunching` 에서 이벤트를 들고 한 번 더 본다. 한 번 창 없이 시작하기로
+    /// 했으면 다시 정하지 않는다. 다시 정하면 첫 창을 닫은 뒤에 사람이 연 창까지 닫는다.
+    static func noteLaunch(_ event: NSAppleEventDescriptor?, now: Date = .now) {
+        guard !decidedQuietLaunch else { return }
+        let sinceLogin = latestConsoleLogin(loginRecords(), user: NSUserName()).map { now.timeIntervalSince($0) }
+        guard let reason = quietLaunchReason(
+            staysInMenuBar: UpdatePreferences.staysInMenuBar(),
+            loginItemEvent: isLoginItemLaunch(event),
+            quietRelaunch: takeQuietRelaunch(now: now),
+            sinceLogin: sinceLogin
+        ) else { return }
+        decidedQuietLaunch = true
         loginLaunchAt = .now
-        if quietRelaunch {
+        switch reason {
+        case .quietRelaunch:
             log.notice("창 없이 업데이트하고 다시 떠서 창을 열지 않습니다")
-        } else {
-            log.notice("로그인할 때 떠서 창을 열지 않습니다")
+        case .loginItemEvent:
+            log.notice("로그인 항목으로 떠서 창을 열지 않습니다")
+        case .loginSession:
+            log.notice("로그인한 지 \(Int(sinceLogin ?? 0), privacy: .public)초 만에 떠서 창을 열지 않습니다")
         }
         applyActivationPolicy(hasWindow: false)
     }
 
-    /// 지금 뜬 창을 닫아야 하는가. 로그인 항목으로 뜬 직후의 첫 창만 닫는다.
+    /// 지금 뜬 창을 닫아야 하는가. 창 없이 시작한 직후의 첫 창만 닫는다.
     ///
     /// **시간을 둔다.** SwiftUI 가 첫 창을 만들지 않는 때가 있다. 그때 표시가 남아 있으면 한참
     /// 뒤에 사람이 연 창을 닫아 버린다. 뜬 지 몇 초 안의 창만 첫 창으로 친다.
@@ -181,5 +274,13 @@ enum MenuBarPresence {
         guard let launchedAt = loginLaunchAt else { return false }
         loginLaunchAt = nil
         return now - launchedAt < .seconds(10)
+    }
+
+    /// 사람이 창을 열려고 했다. 창 없이 시작했어도 이제 뜨는 창은 닫지 않는다.
+    ///
+    /// 로그인 직후 Dock·Finder 에서 다시 열거나(`applicationShouldHandleReopen`) 패널의 "스토어
+    /// 열기" 를 누르면 그 창이 첫 창이 된다. 표시가 남아 있으면 그 창을 닫아 버린다.
+    static func cancelFirstWindowSuppression() {
+        loginLaunchAt = nil
     }
 }
