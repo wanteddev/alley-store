@@ -127,30 +127,50 @@
             spinner.setAttribute("aria-hidden", "true");
             well.appendChild(spinner);
 
+            // 처음부터 빈 채로 두고 글만 바꾼다. 감춰 둔 것을 드러내면서 글을 넣으면
+            // 일부 화면 낭독기가 읽지 않는다.
             status = document.createElement("p");
             status.className = "field-note icon-well-status";
             status.setAttribute("role", "status");
-            status.hidden = true;
             form.appendChild(status);
         }
+
+        // 미리보기를 걷을 때 되돌릴 원래 모습. 뒤로 가기로 돌아왔을 때 쓴다.
+        var original = well && (well.querySelector("img") || well.querySelector(".icon-well-empty"));
+
+        // 한 번 보내면 페이지를 떠날 때까지 다시 보내지 않는다. 고리가 덮여 있어도
+        // 키보드(Space)로는 파일 고르기를 다시 열 수 있다.
+        var submitting = false;
 
         function setBusy(on) {
             if (!well) return;
             well.classList.toggle("icon-well-busy", on);
             well.setAttribute("aria-busy", on ? "true" : "false");
-            if (status) {
-                status.textContent = on ? "올리는 중입니다…" : "";
-                status.hidden = !on;
-            }
+            if (status) status.textContent = on ? "올리는 중…" : "";
         }
 
+        // 올리는 동안 칸 위에 파일을 놓으면 칸이 받지 않아(pointer-events) 브라우저가
+        // 그 파일을 열며 페이지를 떠난다. 그러면 올리던 것도 끊긴다.
+        function swallowDrop(event) {
+            if (submitting) event.preventDefault();
+        }
+        document.addEventListener("dragover", swallowDrop);
+        document.addEventListener("drop", swallowDrop);
+
         // 뒤로 가기로 돌아오면 브라우저가 떠날 때의 화면을 그대로 꺼내 준다(bfcache).
-        // 그대로 두면 끝난 업로드가 영영 돌아가는 것처럼 보인다.
+        // 그대로 두면 끝난 업로드가 영영 돌아가는 것처럼 보이고, 같은 파일을 다시
+        // 골라도 값이 같아 change 가 오지 않는다.
         window.addEventListener("pageshow", function (event) {
-            if (event.persisted) setBusy(false);
+            if (!event.persisted) return;
+            submitting = false;
+            setBusy(false);
+            input.value = "";
+            var current = well && well.querySelector("img");
+            if (original && current && current !== original) current.replaceWith(original);
         });
 
         input.addEventListener("change", async function () {
+            if (submitting) return;
             var file = input.files[0];
             if (!file) {
                 note.hidden = true;
@@ -182,20 +202,50 @@
                 return;
             }
             if (autoSubmits && form) {
-                // 올리는 동안 같은 자리를 다시 누르면 같은 폼이 두 번 나간다.
-                // 고른 그림을 미리 보여 줘서 무엇이 올라가는지 알 수 있게 한다.
-                var preview = well && well.querySelector("img");
-                if (well && !preview) {
-                    preview = document.createElement("img");
-                    preview.alt = "";
-                    var empty = well.querySelector(".icon-well-empty");
-                    if (empty) empty.replaceWith(preview);
-                    else well.prepend(preview);
-                }
-                if (preview) preview.src = URL.createObjectURL(file);
+                submitting = true;
+                await showPreview(file);
                 form.submit();
             }
         });
+
+        // 고른 그림을 칸에 미리 보여 줘서 무엇이 올라가는지 알 수 있게 한다.
+        //
+        // `blob:` 주소가 아니라 `data:` 로 읽는다. CSP 의 `img-src` 가 `data:` 만
+        // 허용해서 `blob:` 은 깨진 그림이 된다. 아이콘은 작아서 읽는 비용도 없다.
+        // 그림이 그려진 뒤에 보낸다. 먼저 보내면 페이지를 떠나느라 안 그려질 수 있다.
+        // 못 읽거나 오래 걸려도 올리기는 막지 않는다.
+        function showPreview(file) {
+            if (!well) return Promise.resolve();
+            return new Promise(function (resolve) {
+                var done = false;
+                function finish() {
+                    if (done) return;
+                    done = true;
+                    resolve();
+                }
+                setTimeout(finish, 800);
+
+                var reader = new FileReader();
+                reader.onerror = finish;
+                reader.onload = function () {
+                    var preview = well.querySelector("img");
+                    if (!preview) {
+                        preview = document.createElement("img");
+                        preview.alt = "";
+                        if (original) original.replaceWith(preview);
+                        else well.prepend(preview);
+                    } else if (preview === original) {
+                        // 원래 그림은 뒤로 가기 때 되돌리려고 남겨 둔다.
+                        preview = original.cloneNode(false);
+                        original.replaceWith(preview);
+                    }
+                    preview.onload = finish;
+                    preview.onerror = finish;
+                    preview.src = reader.result;
+                };
+                reader.readAsDataURL(file);
+            });
+        }
     }
 
     document.querySelectorAll("input[type=file][data-image-rule]").forEach(watch);
