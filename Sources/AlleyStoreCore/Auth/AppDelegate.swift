@@ -1,5 +1,6 @@
 import AlleyShared
 import AppKit
+import Observation
 import os
 import UserNotifications
 
@@ -42,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 앱을 연 이벤트는 이때 읽을 수 있다. 로그인 항목 표시가 있으면 여기서 창 없이 시작한다.
         MenuBarPresence.noteLaunch(NSAppleEventManager.shared().currentAppleEvent)
         model.start()
+        trackDockBadge()
         Task { await MenuBarPresence.syncLoginItem(userChanged: false) }
     }
 
@@ -50,6 +52,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MenuBarPresence.cancelFirstWindowSuppression()
         return true
+    }
+
+    /// Dock 아이콘에 메뉴 막대와 같은 수를 단다 (ADR-0090). 메뉴 막대를 끈 사람도 Dock 에서 본다.
+    ///
+    /// 창이 아니라 앱에 건다. 수가 바뀌면(목록, 설치, 본 앱, 로그인 상태) 다시 단다.
+    private func trackDockBadge() {
+        withObservationTracking {
+            NSApp.dockTile.badgeLabel = MenuBarStatus.dockBadgeLabel(model.menuBarBadge)
+        } onChange: {
+            Task { @MainActor [weak self] in self?.trackDockBadge() }
+        }
     }
 
     /// 마지막 창을 닫아도 끝내지 않는다. 메뉴 막대에 두든 아니든 30분 주기가 창 없이 돈다

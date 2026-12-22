@@ -22,6 +22,17 @@ struct MenuBarStatusTests {
         #expect(MenuBarStatus.badge(isSignedOut: true, updates: 0, newApps: 0) == .signedOut)
     }
 
+    @Test("Dock 배지는 메뉴 막대와 같은 수이고, 없거나 로그인이 풀렸으면 지운다")
+    func dockBadge() {
+        #expect(MenuBarStatus.dockBadgeLabel(.count(3)) == "3")
+        #expect(MenuBarStatus.dockBadgeLabel(.count(120)) == "99+")
+        #expect(MenuBarStatus.dockBadgeLabel(MenuBarStatus.Badge.none) == nil)
+        #expect(MenuBarStatus.dockBadgeLabel(.signedOut) == nil)
+        // 메뉴 막대와 Dock 이 같은 배지에서 나온다.
+        let badge = MenuBarStatus.badge(isSignedOut: false, updates: 2, newApps: 1)
+        #expect(MenuBarStatus.dockBadgeLabel(badge) == "3")
+    }
+
     @Test("요약은 있는 쪽만 적는다")
     func summary() {
         #expect(MenuBarStatus.summary(updates: 2, newApps: 1) == "업데이트 2 · 새 앱 1")

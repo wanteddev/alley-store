@@ -22,6 +22,20 @@ enum MenuBarStatus {
         return total > 0 ? .count(total) : .none
     }
 
+    /// 배지에 적는 수. 자리가 좁아 세 자리부터는 줄인다.
+    static func countText(_ count: Int) -> String {
+        count > 99 ? "99+" : "\(count)"
+    }
+
+    /// Dock 아이콘의 배지 (`NSApp.dockTile.badgeLabel`). 메뉴 막대와 같은 수이고, 없으면 nil 로 지운다.
+    ///
+    /// **로그인이 풀렸으면 지운다.** Dock 의 빨간 배지는 수를 세는 자리라 점이나 느낌표를 달면 무엇을
+    /// 세는지 모를 알림처럼 보인다. 풀린 것은 메뉴 막대의 점과 창의 로그인 화면이 알린다.
+    static func dockBadgeLabel(_ badge: Badge) -> String? {
+        guard case .count(let count) = badge else { return nil }
+        return countText(count)
+    }
+
     /// 패널 머리 오른쪽의 요약. "업데이트 2 · 새 앱 1". 없는 쪽은 적지 않고, 둘 다 없으면 빈 줄이다.
     static func summary(updates: Int, newApps: Int) -> String {
         var parts: [String] = []
