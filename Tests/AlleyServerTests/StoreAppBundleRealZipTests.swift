@@ -120,6 +120,7 @@ struct StoreAppBundleRealZipTests {
         #expect(parsed["AlleyServerURL"] as? String == "https://store.example.com")
         // 사람에게 보이는 이름은 적은 그대로다. 바꾼 것은 실행 파일 이름뿐이다.
         #expect(parsed["CFBundleDisplayName"] as? String == "우리 스토어")
+        #expect(parsed["CFBundleDevelopmentRegion"] as? String == "ko")
 
         #expect(
             !FileManager.default.fileExists(
