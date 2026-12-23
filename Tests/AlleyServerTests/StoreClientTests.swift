@@ -266,6 +266,22 @@ struct StoreClientTrackingTests {
             signedOut, day: "2026-12-22", now: now.addingTimeInterval(StoreClientRecorder.resolution + 41)
         ))
     }
+
+    @Test("날이 바뀐 첫 요청이 인증을 몰라도 이어지는 로그인 요청은 쓴다")
+    func writesSignedInAfterUnknownOnNewDay() async {
+        let sightings = StoreClientSightings()
+        let header = StoreClientHeader(deviceID: UUID(), build: "60", osVersion: "15.2", mode: .background)
+        let signedIn = StoreClientSighting(client: header, userID: UUID(), auth: .signedIn)
+        let unknown = StoreClientSighting(client: header, userID: nil, auth: .unknown)
+        let now = Date()
+
+        #expect(await sightings.shouldWrite(signedIn, day: "2026-12-21", now: now))
+        // 다음 날 첫 요청은 인증을 모른다(`/meta`). 날이 바뀌어 쓴다.
+        #expect(await sightings.shouldWrite(unknown, day: "2026-12-22", now: now.addingTimeInterval(10)))
+        // 그 행에는 로그인 정보가 없으므로 이어지는 로그인 요청은 다시 써야 한다.
+        #expect(await sightings.shouldWrite(signedIn, day: "2026-12-22", now: now.addingTimeInterval(20)))
+        #expect(!(await sightings.shouldWrite(signedIn, day: "2026-12-22", now: now.addingTimeInterval(30))))
+    }
 }
 
 @Suite("스토어 앱 행동 이벤트")

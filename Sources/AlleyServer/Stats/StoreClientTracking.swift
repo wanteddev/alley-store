@@ -215,13 +215,10 @@ actor StoreClientSightings {
             entries = entries.filter { now.timeIntervalSince($0.value.writtenAt) < StoreClientRecorder.resolution }
             guard entries.count < capacity else { return true }
         }
-        // 인증을 모르는 요청은 기억한 인증 상태를 덮지 않는다.
-        var remembered = sighting
-        if sighting.auth == .unknown, let last = entries[id] {
-            remembered.auth = last.sighting.auth
-            remembered.userID = last.sighting.userID
-        }
-        entries[id] = Entry(sighting: remembered, day: day, writtenAt: now)
+        // 실제로 쓰는 값만 기억한다. 인증을 모르는 요청을 썼는데 예전 인증 상태를
+        // 기억에 남기면, 날이 바뀐 첫 행이 로그인 정보 없이 써진 뒤 이어지는 로그인
+        // 요청을 "이미 썼다" 고 건너뛴다. 그 날은 로그인하지 않은 기기로 남는다.
+        entries[id] = Entry(sighting: sighting, day: day, writtenAt: now)
         return true
     }
 
