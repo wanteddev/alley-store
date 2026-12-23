@@ -207,6 +207,16 @@
             if (autoSubmits && form) {
                 submitting = true;
                 await showPreview(file);
+                // 미리보기를 기다리는 사이 키보드로 다른 파일을 골랐을 수 있다. 그 change 는
+                // 위에서 돌려보냈으니 검사도 미리보기도 거치지 않았다. 처음부터 다시 한다.
+                if (input.files[0] !== file) {
+                    submitting = false;
+                    setBusy(false);
+                    var shown = well && well.querySelector("img");
+                    if (original && shown && shown !== original) shown.replaceWith(original);
+                    input.dispatchEvent(new Event("change"));
+                    return;
+                }
                 form.submit();
             }
         });
