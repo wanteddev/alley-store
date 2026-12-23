@@ -110,10 +110,13 @@
         note.className = "field-error";
         note.hidden = true;
         // 그림 자리에서는 입력이 그림 위에 겹쳐 있어서 그 바로 뒤에 두면 그림 안에
-        // 글자가 들어간다. 폼 끝에 붙인다.
-        (autoSubmits && form ? form : input).insertAdjacentElement(
-            autoSubmits && form ? "beforeend" : "afterend", note
-        );
+        // 글자가 들어간다. 그림 옆 설명 칸 끝에 붙인다. 폼 안에 두면 긴 문장이
+        // 그림 칸 폭의 폼을 넓혀서 그림이 한쪽으로 쏠리고 제목과 설명이 밀린다.
+        var side = well && (input.closest(".icon-field") || input.closest(".identity"));
+        var body = side && side.querySelector(".icon-field-body, .identity-body");
+        if (well && body) body.appendChild(note);
+        else if (autoSubmits && form) form.appendChild(note);
+        else input.insertAdjacentElement("afterend", note);
 
         // 올리는 동안의 표시. 그림 위에는 돌아가는 고리를, 그림 아래에는 글로 적는다.
         //
