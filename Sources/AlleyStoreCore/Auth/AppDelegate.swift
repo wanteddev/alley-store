@@ -1,5 +1,6 @@
 import AlleyShared
 import AppKit
+import Observation
 import os
 import UserNotifications
 
@@ -23,16 +24,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         category: "app-link"
     )
 
+    /// 앱 전체가 보는 상태. 창보다 오래 산다 (`AlleyStoreApp`).
+    let model = StoreModel()
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         installURLHandler()
         // 업데이트 알림을 눌러 앱이 켜졌으면 그 응답이 실행 직후에 온다. 그 전에 받을
         // 자리를 걸어둬야 한다 (이슈 #74).
         UNUserNotificationCenter.current().delegate = self
+        // 로그인할 때 떴으면 창 없이 메뉴 막대로만 시작한다 (ADR-0090). 여기서 먼저 정해야 Dock
+        // 아이콘이 뜨지 않는다. 앱을 연 이벤트는 아직 없어 세션 시각과 자기 업데이트 표시만 본다.
+        MenuBarPresence.noteLaunch(nil)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installURLHandler()
         BackgroundUpdateCheck.clearDeliveredNotice()
+        // 앱을 연 이벤트는 이때 읽을 수 있다. 로그인 항목 표시가 있으면 여기서 창 없이 시작한다.
+        MenuBarPresence.noteLaunch(NSAppleEventManager.shared().currentAppleEvent)
+        model.start()
+        trackDockBadge()
+        MenuBarPresence.requestLoginItemSync(userChanged: false)
+        MenuBarPresence.trackSettings { [model] in model.isWindowOpen }
+    }
+
+    /// 떠 있는 앱을 Dock·Finder 에서 다시 열었다. 창은 SwiftUI 가 연다. 창 없이 시작한 직후라도
+    /// 사람이 연 창이므로 닫지 않게 한다 (`MenuBarPresence.cancelFirstWindowSuppression`).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MenuBarPresence.cancelFirstWindowSuppression()
+        return true
+    }
+
+    /// Dock 아이콘에 메뉴 막대와 같은 수를 단다 (ADR-0090). 메뉴 막대를 끈 사람도 Dock 에서 본다.
+    ///
+    /// 창이 아니라 앱에 건다. 수가 바뀌면(목록, 설치, 본 앱, 로그인 상태) 다시 단다.
+    private func trackDockBadge() {
+        withObservationTracking {
+            NSApp.dockTile.badgeLabel = MenuBarStatus.dockBadgeLabel(model.menuBarBadge)
+        } onChange: {
+            Task { @MainActor [weak self] in self?.trackDockBadge() }
+        }
+    }
+
+    /// 마지막 창을 닫아도 끝내지 않는다. 메뉴 막대에 두든 아니든 30분 주기가 창 없이 돈다
+    /// (`StoreModel.start`). 끝내는 것은 앱 메뉴나 패널의 "종료" 로 한다.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     private func installURLHandler() {
@@ -100,16 +137,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// 백그라운드 확인이 띄운 업데이트 알림을 받는다 (이슈 #74).
+/// 백그라운드 확인이 띄운 알림을 받는다 (이슈 #74, ADR-0088).
 ///
 /// 누르면 앱이 켜지고, 켜질 때 하던 확인과 업데이트가 그대로 돈다
-/// (`CatalogView` 의 `checkForUpdatesNow`). 여기서는 창이 보이게만 한다. 앱이 떠 있는데 창을
-/// 닫아둔 채 알림을 누르면 아무것도 보이지 않는다.
+/// (`StoreModel.start`). 로그인이 풀렸으면 로그인 화면이 보인다. 여기서는
+/// 창이 보이게만 한다. 앱이 떠 있는데 창을 닫아둔 채 알림을 누르면 아무것도 보이지 않는다.
+///
+/// 새 앱 하나를 알린 것이면 그 앱 화면을 연다. 공유 링크와 같은 길로 넘긴다
+/// (`AppLinkInbox`). 목록이 아직 없으면 생길 때 연다.
 extension AppDelegate: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
+        let userInfo = response.notification.request.content.userInfo
+        // 어느 알림이 사람을 돌아오게 했는지 센다 (ADR-0089). 종류는 띄운 쪽이 실어 둔다.
+        if let kind = (userInfo["kind"] as? String).flatMap(ClientEventDTO.Notification.init(rawValue:)) {
+            ClientEvents.shared.record(.notificationTapped(kind))
+        }
+        let appID = (userInfo["appID"] as? String).flatMap(UUID.init)
+        if let appID {
+            await MainActor.run { AppLinkInbox.shared.receive(appID) }
+        }
         await Self.showWindowIfNone()
     }
 }

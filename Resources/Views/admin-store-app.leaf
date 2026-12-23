@@ -43,6 +43,45 @@
             #endif
         </p>
     </div>
+
+    <!-- 메뉴 막대 아이콘 (ADR-0090). 번들에 박히지 않고 스토어 앱이 /api/v1/meta 로 받아 가서
+         다시 빌드하지 않아도 바뀐다. 앱 아이콘과 같은 경로·규칙·지우기를 쓴다. -->
+    #if(menuBarIcon):
+    <div class="icon-field identity-aside">
+        <div class="icon-stack">
+        <form method="post" action="/admin/settings/branding/#(menuBarIcon.kind)"
+              enctype="multipart/form-data">
+            <input type="hidden" name="returnPath" value="/admin/store-app">
+            <label class="icon-well icon-well-menu-bar" title="눌러서 메뉴 막대 아이콘 고르기">
+                #if(menuBarIcon.imageURL):
+                <img src="#(menuBarIcon.imageURL)" alt="메뉴 막대 아이콘">
+                #else:
+                <span class="icon-well-empty">기본</span>
+                #endif
+                <span class="icon-well-hint" aria-hidden="true">바꾸기</span>
+                <input class="icon-well-input" type="file" name="image" accept="image/png" required
+                       data-image-rule="#(menuBarIcon.rule)" data-image-label="#(menuBarIcon.label)"
+                       data-auto-submit="1">
+            </label>
+            <button class="button button-small icon-well-submit" type="submit">올리기</button>
+        </form>
+        #if(!menuBarIcon.isDefault):
+        <form method="post" action="/admin/settings/branding/#(menuBarIcon.kind)/remove">
+            <input type="hidden" name="returnPath" value="/admin/store-app">
+            <button class="button button-small button-quiet" type="submit">지우기</button>
+        </form>
+        #endif
+        </div>
+        <div class="icon-field-body">
+            <h3 class="icon-field-name">#(menuBarIcon.label)</h3>
+            <p class="icon-field-note">
+                메뉴 막대에 뜨는 작은 아이콘입니다. 검은색과 투명만 쓴 정사각형 PNG 를 올리세요.
+                메뉴 막대 밝기에 맞춰 색이 바뀝니다. 올리지 않으면 기본 가게 모양을 씁니다.
+            </p>
+            <p class="icon-field-note">#(menuBarIcon.summary) · #(menuBarIcon.requirement)</p>
+        </div>
+    </div>
+    #endif
 </div>
 
 <p class="page-lead">

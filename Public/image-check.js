@@ -110,18 +110,80 @@
         note.className = "field-error";
         note.hidden = true;
         // 그림 자리에서는 입력이 그림 위에 겹쳐 있어서 그 바로 뒤에 두면 그림 안에
-        // 글자가 들어간다. 폼 끝에 붙인다.
-        (autoSubmits && form ? form : input).insertAdjacentElement(
-            autoSubmits && form ? "beforeend" : "afterend", note
-        );
+        // 글자가 들어간다. 그림 옆 설명 칸 끝에 붙인다. 폼 안에 두면 긴 문장이
+        // 그림 칸 폭의 폼을 넓혀서 그림이 한쪽으로 쏠리고 제목과 설명이 밀린다.
+        var side = well && (input.closest(".icon-field") || input.closest(".identity"));
+        var body = side && side.querySelector(".icon-field-body, .identity-body");
+        if (well && body) body.appendChild(note);
+        else if (autoSubmits && form) form.appendChild(note);
+        else input.insertAdjacentElement("afterend", note);
+
+        // 올리는 동안의 표시. 그림 위에는 돌아가는 고리를, 그림 아래에는 글로 적는다.
+        //
+        // 예전에는 그림을 흐리게만 했는데, 원래 연한 아이콘과 구별되지 않아서 고른 뒤
+        // 아무 일도 안 일어난 것처럼 보였다. 글을 그림 안에 넣지 않는 것은 메뉴 막대
+        // 아이콘 칸(56px)에는 고리와 글이 함께 들어갈 자리가 없어서다.
+        var status = null;
+        if (well && form) {
+            var spinner = document.createElement("span");
+            spinner.className = "icon-well-spinner";
+            spinner.setAttribute("aria-hidden", "true");
+            well.appendChild(spinner);
+
+            // 처음부터 빈 채로 두고 글만 바꾼다. 감춰 둔 것을 드러내면서 글을 넣으면
+            // 일부 화면 낭독기가 읽지 않는다.
+            status = document.createElement("p");
+            status.className = "field-note icon-well-status";
+            status.setAttribute("role", "status");
+            form.appendChild(status);
+        }
+
+        // 미리보기를 걷을 때 되돌릴 원래 모습. 뒤로 가기로 돌아왔을 때 쓴다.
+        var original = well && (well.querySelector("img") || well.querySelector(".icon-well-empty"));
+
+        // 한 번 보내면 페이지를 떠날 때까지 다시 보내지 않는다. 고리가 덮여 있어도
+        // 키보드(Space)로는 파일 고르기를 다시 열 수 있다.
+        var submitting = false;
+
+        function setBusy(on) {
+            if (!well) return;
+            well.classList.toggle("icon-well-busy", on);
+            well.setAttribute("aria-busy", on ? "true" : "false");
+            if (status) status.textContent = on ? "올리는 중…" : "";
+        }
+
+        // 올리는 동안 칸 위에 파일을 놓으면 칸이 받지 않아(pointer-events) 브라우저가
+        // 그 파일을 열며 페이지를 떠난다. 그러면 올리던 것도 끊긴다.
+        function swallowDrop(event) {
+            if (submitting) event.preventDefault();
+        }
+        document.addEventListener("dragover", swallowDrop);
+        document.addEventListener("drop", swallowDrop);
+
+        // 뒤로 가기로 돌아오면 브라우저가 떠날 때의 화면을 그대로 꺼내 준다(bfcache).
+        // 그대로 두면 끝난 업로드가 영영 돌아가는 것처럼 보이고, 같은 파일을 다시
+        // 골라도 값이 같아 change 가 오지 않는다.
+        window.addEventListener("pageshow", function (event) {
+            if (!event.persisted) return;
+            submitting = false;
+            setBusy(false);
+            input.value = "";
+            var current = well && well.querySelector("img");
+            if (original && current && current !== original) current.replaceWith(original);
+        });
 
         input.addEventListener("change", async function () {
+            if (submitting) return;
             var file = input.files[0];
             if (!file) {
                 note.hidden = true;
                 if (button) button.disabled = false;
                 return;
             }
+
+            // 고른 순간 바로 보인다. 크기 검사는 파일을 읽어야 해서 짧게라도 기다리는데,
+            // 그 사이 아무 표시가 없으면 고른 것이 먹혔는지 알 수 없다.
+            if (autoSubmits) setBusy(true);
 
             var message;
             try {
@@ -136,12 +198,57 @@
             // 누를 수 있는데 반드시 실패하는 버튼을 남기지 않는다.
             if (button) button.disabled = !!message;
 
-            if (!message && autoSubmits && form) {
-                // 올리는 동안 같은 자리를 다시 누르면 같은 폼이 두 번 나간다.
-                if (well) well.classList.add("icon-well-busy");
+            if (message) {
+                setBusy(false);
+                // 같은 파일을 고쳐서 다시 고르면 값이 같아 change 가 안 온다.
+                input.value = "";
+                return;
+            }
+            if (autoSubmits && form) {
+                submitting = true;
+                await showPreview(file);
                 form.submit();
             }
         });
+
+        // 고른 그림을 칸에 미리 보여 줘서 무엇이 올라가는지 알 수 있게 한다.
+        //
+        // `blob:` 주소가 아니라 `data:` 로 읽는다. CSP 의 `img-src` 가 `data:` 만
+        // 허용해서 `blob:` 은 깨진 그림이 된다. 아이콘은 작아서 읽는 비용도 없다.
+        // 그림이 그려진 뒤에 보낸다. 먼저 보내면 페이지를 떠나느라 안 그려질 수 있다.
+        // 못 읽거나 오래 걸려도 올리기는 막지 않는다.
+        function showPreview(file) {
+            if (!well) return Promise.resolve();
+            return new Promise(function (resolve) {
+                var done = false;
+                function finish() {
+                    if (done) return;
+                    done = true;
+                    resolve();
+                }
+                setTimeout(finish, 800);
+
+                var reader = new FileReader();
+                reader.onerror = finish;
+                reader.onload = function () {
+                    var preview = well.querySelector("img");
+                    if (!preview) {
+                        preview = document.createElement("img");
+                        preview.alt = "";
+                        if (original) original.replaceWith(preview);
+                        else well.prepend(preview);
+                    } else if (preview === original) {
+                        // 원래 그림은 뒤로 가기 때 되돌리려고 남겨 둔다.
+                        preview = original.cloneNode(false);
+                        original.replaceWith(preview);
+                    }
+                    preview.onload = finish;
+                    preview.onerror = finish;
+                    preview.src = reader.result;
+                };
+                reader.readAsDataURL(file);
+            });
+        }
     }
 
     document.querySelectorAll("input[type=file][data-image-rule]").forEach(watch);

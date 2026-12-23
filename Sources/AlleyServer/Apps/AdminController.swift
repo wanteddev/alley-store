@@ -22,6 +22,24 @@ public struct AdminController: RouteCollection, Sendable {
         admin.post("workers", use: registerWorker)
         admin.delete("workers", ":workerID", use: revokeWorker)
         admin.get("stats", "downloads", use: downloadStats)
+        admin.get("stats", "clients", use: clientStats)
+    }
+
+    // MARK: - 스토어 앱 사용 현황
+
+    /// 스토어 앱 기기와 행동 이벤트 집계 (ADR-0089). MCP `store_usage` 가 읽는다.
+    @Sendable
+    func clientStats(request: Request) async throws -> StoreUsageDTO {
+        _ = try request.requireAdmin()
+        let requested = try request.query.get(Int?.self, at: APIPath.daysQueryItem)
+            ?? StoreUsageDTO.defaultDays
+        guard (1...StoreUsageDTO.maximumDays).contains(requested) else {
+            throw Abort(
+                .badRequest,
+                reason: "days 는 1 에서 \(StoreUsageDTO.maximumDays) 사이여야 합니다."
+            )
+        }
+        return try await StoreUsageStats.usage(days: requested, timeZone: .current, on: request.db)
     }
 
     // MARK: - 다운로드 현황
@@ -189,3 +207,4 @@ extension StoreSettingsDTO: Content {}
 extension UpdateStoreSettingsRequest: Content {}
 extension UpdateUserRoleRequest: Content {}
 extension DownloadStatsDTO: Content {}
+extension StoreUsageDTO: Content {}

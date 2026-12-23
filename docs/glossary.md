@@ -325,6 +325,18 @@ Swift 웹 프레임워크. HTTP 서버, 라우팅, 미들웨어, DB 연동(Fluen
 Alley의 `SessionAuthenticator`가 미들웨어입니다. 토큰을 확인하고 요청에 사용자를
 붙입니다. 권한 확인은 그 다음 단계입니다.
 
+스토어 앱 기기 기록(`StoreClientTracker`)도 미들웨어입니다. 인증보다 바깥에 서서, 안쪽이
+끝난 뒤 상태 코드와 붙은 사용자를 보고 기기 표에 적습니다
+([ADR-0089](adr/0089-store-app-usage-metrics-on-own-server.md)).
+
+### upsert
+
+"없으면 넣고 있으면 고친다"를 한 문장으로 하는 것. PostgreSQL 에서는
+`INSERT ... ON CONFLICT ... DO UPDATE` 로 씁니다. Alley 에서는 스토어 앱 기기 표
+(`store_clients`, `store_client_days`)가 이것으로 갱신됩니다. 같은 기기가 같은 상태로
+오면 5분 안에는 다시 쓰지 않습니다. 먼저 읽고 나서
+쓰면 동시에 온 두 요청이 둘 다 "없다"고 보고 둘 다 넣으려다 하나가 실패합니다.
+
 ### Leaf
 
 Vapor의 서버 사이드 템플릿 엔진. 웹 콘솔 화면을 서버에서 HTML로 만들어 내려줄 때

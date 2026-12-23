@@ -44,6 +44,7 @@ public struct AppController: RouteCollection, Sendable {
             .sort(\.$name)
             .all()
         let latest = try await App.latestReleasedVersions(on: request.db)
+        let firstReleases = try await App.firstReleaseDates(on: request.db)
         // 앱마다 따로 세면 N+1 이 된다. 한 번에 모아 접는다.
         let ratings = try await Feedback.summaries(
             ofApps: apps.map { try $0.requireID() },
@@ -66,6 +67,7 @@ public struct AppController: RouteCollection, Sendable {
             guard try released != nil || visibility.canTouch(app) else { return nil }
             return try app.toDTO(
                 latestReleased: released,
+                firstReleasedAt: firstReleases[appID],
                 rating: ratings[appID],
                 isStoreApp: appID == storeAppID,
                 downloads: downloads[appID] ?? DownloadStats.Counts(),

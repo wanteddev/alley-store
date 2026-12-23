@@ -135,7 +135,7 @@ enum WeeklyDigest {
         let logger = application.logger
 
         // **먼저 차지한다.** 서버가 여러 대이거나 다시 떠도 한 기간에 한 번만 간다.
-        guard await claim(period, on: database, logger: logger) else { return }
+        guard await claim(period.key, on: database, logger: logger) else { return }
 
         let report: Report
         do {
@@ -143,7 +143,7 @@ enum WeeklyDigest {
         } catch {
             logger.error("\(name) 소식을 모으지 못했습니다: \(error)")
             // 모으지 못했으면 보낸 것으로 치지 않는다. 다음 시간에 다시 해본다.
-            await unclaim(period, on: database, logger: logger)
+            await unclaim(period.key, on: database, logger: logger)
             return
         }
 
@@ -152,7 +152,7 @@ enum WeeklyDigest {
             recipients = try await period.cadence.recipients(on: database)
         } catch {
             logger.error("\(name) 소식을 받을 관리자를 읽지 못했습니다: \(error)")
-            await unclaim(period, on: database, logger: logger)
+            await unclaim(period.key, on: database, logger: logger)
             return
         }
 
@@ -173,7 +173,7 @@ enum WeeklyDigest {
         // 갔으면 그대로 둔다. 다시 보내면 받은 사람에게 두 번 간다.
         if delivered == 0, !recipients.isEmpty {
             logger.warning("\(name) 소식이 아무 관리자에게도 닿지 않았습니다. 다음 시간에 다시 보냅니다 [\(period.label)]")
-            await unclaim(period, on: database, logger: logger)
+            await unclaim(period.key, on: database, logger: logger)
             return
         }
         logger.notice("스토어 \(name) 소식 [\(period.label), 받은 관리자 \(delivered)/\(recipients.count)명]")
@@ -268,11 +268,14 @@ enum WeeklyDigest {
         return formatter
     }
 
-    /// 그 기간을 차지한다. 다른 서버가 먼저 차지했으면 false.
+    /// 그 이름을 차지한다. 다른 서버가 먼저 차지했으면 false.
+    ///
+    /// 이름은 기간(`Period.key`)이다. 내 앱 주간 리포트는 사람마다 따로 차지한다
+    /// (`DeveloperReport`). 이름이 겹치지 않으면 한 테이블에 함께 적어도 된다.
     ///
     /// 데이터베이스 오류는 "이미 보냄" 과 다르다. 로그에 남겨야 테이블이 없다는 것 같은
     /// 일을 알아챈다.
-    private static func claim(_ period: Period, on database: any Database, logger: Logger) async -> Bool {
+    static func claim(_ key: String, on database: any Database, logger: Logger) async -> Bool {
         guard let sql = database as? any SQLDatabase else {
             logger.error("스토어 소식은 SQL 데이터베이스가 있어야 보냅니다. 보내지 않습니다.")
             return false
@@ -281,27 +284,40 @@ enum WeeklyDigest {
             let rows = try await sql.raw(
                 """
                 INSERT INTO \(ident: CreateWeeklyDigestRun.schema) (week, sent_at)
-                VALUES (\(bind: period.key), now())
+                VALUES (\(bind: key), now())
                 ON CONFLICT (week) DO NOTHING
                 RETURNING week
                 """
             ).all()
             return !rows.isEmpty
         } catch {
-            logger.error("\(period.cadence.name) 소식을 보낼 기간을 적지 못했습니다 [\(period.key)]: \(error)")
+            logger.error("소식을 보낼 기간을 적지 못했습니다 [\(key)]: \(error)")
+            return false
+        }
+    }
+
+    /// 그 이름을 누가 이미 차지했는가. 읽지 못하면 아니라고 본다. 차지할 때 다시 가려진다.
+    static func isClaimed(_ key: String, on database: any Database, logger: Logger) async -> Bool {
+        guard let sql = database as? any SQLDatabase else { return false }
+        do {
+            return try await !sql.raw(
+                "SELECT week FROM \(ident: CreateWeeklyDigestRun.schema) WHERE week = \(bind: key)"
+            ).all().isEmpty
+        } catch {
+            logger.error("소식을 보낸 기간을 읽지 못했습니다 [\(key)]: \(error)")
             return false
         }
     }
 
     /// 차지한 것을 내려놓는다. 못 내려놓으면 그 기간은 보내지 않은 채로 남는다.
-    private static func unclaim(_ period: Period, on database: any Database, logger: Logger) async {
+    static func unclaim(_ key: String, on database: any Database, logger: Logger) async {
         guard let sql = database as? any SQLDatabase else { return }
         do {
             try await sql.raw(
-                "DELETE FROM \(ident: CreateWeeklyDigestRun.schema) WHERE week = \(bind: period.key)"
+                "DELETE FROM \(ident: CreateWeeklyDigestRun.schema) WHERE week = \(bind: key)"
             ).run()
         } catch {
-            logger.error("\(period.cadence.name) 소식 기록을 지우지 못했습니다. 이 기간은 가지 않습니다 [\(period.key)]: \(error)")
+            logger.error("소식 기록을 지우지 못했습니다. 이 기간은 가지 않습니다 [\(key)]: \(error)")
         }
     }
 

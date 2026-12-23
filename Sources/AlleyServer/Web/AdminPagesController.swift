@@ -121,7 +121,7 @@ struct AdminPagesController: RouteCollection, Sendable {
 
     // MARK: - 브랜딩 이미지
 
-    /// 파비콘·로고를 올린다. 앱 아이콘은 스토어 앱 화면에서 같은 경로로 올린다.
+    /// 파비콘·로고를 올린다. 앱 아이콘과 메뉴 막대 아이콘은 스토어 앱 화면에서 같은 경로로 올린다.
     @Sendable
     func submitBrandingAsset(request: Request) async throws -> Response {
         let admin = try request.requireAdmin()
@@ -1015,14 +1015,16 @@ struct BrandingSlot: Encodable {
     ) -> [BrandingSlot] {
         kinds.map { kind in
             let asset = assets[kind]
+            // 기본 파일이 없는 종류(메뉴 막대 아이콘)는 그릴 그림이 없다. 칸을 비워 두고 무엇을 쓰는지 적는다.
+            let hasDefaultFile = DefaultBranding.fileName(for: kind) != nil
             return BrandingSlot(
                 kind: kind.rawValue,
                 label: kind.label,
-                imageURL: asset?.versionedPath ?? DefaultBranding.path(for: kind),
+                imageURL: asset?.versionedPath ?? (hasDefaultFile ? DefaultBranding.path(for: kind) : nil),
                 isDefault: asset == nil,
                 summary: asset.map {
                     "\($0.width)×\($0.height) · \(Self.readableSize($0.byteCount))"
-                } ?? "제품 기본 그림",
+                } ?? (hasDefaultFile ? "제품 기본 그림" : "기본 가게 모양"),
                 requirement: "정사각형 PNG · \(kind.sizeRule.requirement)",
                 rule: kind.sizeRule.scriptRule
             )

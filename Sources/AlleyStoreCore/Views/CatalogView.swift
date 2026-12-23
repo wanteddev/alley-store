@@ -15,18 +15,22 @@ struct CatalogView: View {
     @State private var search = ""
     /// 고른 정렬. 다음에 켰을 때도 그대로 둔다. 매번 다시 고르게 하면 고르지 않는다.
     @AppStorage("catalogSort") private var sort: CatalogSort = .name
-    /// 계정 메뉴의 "앱 자동 업데이트". 이 맥에만 둔다 (ADR-0073).
-    @AppStorage(UpdatePreferences.appsKey) private var autoUpdatesApps = UpdatePreferences.defaultValue
-    /// 계정 메뉴의 "업데이트 알림". 스토어 앱이 꺼져 있어도 확인한다 (이슈 #74).
-    @AppStorage(UpdatePreferences.backgroundKey) private var checksInBackground = UpdatePreferences.defaultValue
     /// 거를 분류. nil 이면 전부 보인다.
     @State private var categoryFilter: AppCategory?
+    /// 이 창이 앞에 있는가. 최소화됐거나 스토어 앱이 뒤에 있으면 `.inactive` 다.
+    @Environment(\.controlActiveState) private var controlActiveState
 
     init(meta: StoreMeta, user: UserDTO, selection: AppDTO.ID? = nil) {
         self.meta = meta
         self.user = user
         // 처음 고른 앱을 밖에서 줄 수 있게 한다. 화면을 서버 없이 그려볼 때 쓴다.
         _selection = State(initialValue: selection)
+    }
+
+    /// 사람이 이 창을 보고 있을 때만 지금 목록을 본 것으로 기억한다.
+    private func markSeenIfWatched() {
+        guard controlActiveState != .inactive else { return }
+        model.markCatalogSeen()
     }
 
     /// 웹 콘솔 목록과 같은 함수를 부른다. 조건이 같으면 순서도 같아야 한다 (이슈 #56).
@@ -115,27 +119,8 @@ struct CatalogView: View {
                 Menu {
                     Text(user.email)
                     Divider()
-                    // 툴바의 새로 고침 자리를 공유에 내주고 여기로 옮겼다. 앱 메뉴의 같은
-                    // 항목과 같은 일을 하고, 바로 부를 때는 ⌘R 이 있다.
-                    //
-                    // 아래 "앱 자동 업데이트" 와 이름이 비슷해서, 한 번 누르는 이쪽은 무엇을
-                    // 확인하는지 앞에 적고 둘 다 설명을 붙인다.
-                    //
-                    // **설명은 항목 아래 회색 줄로 따로 둔다.** 레이블에 두 번째 `Text` 를 넣으면
-                    // 메뉴 부제목이 될 줄 알았는데, 그려지지 않고 줄 높이만 늘었다. 체크 항목은
-                    // 체크 표시까지 사라졌다. 이메일 줄처럼 `Text` 만 두면 누를 수 없는 회색
-                    // 줄로 그려진다.
-                    Button("스토어 업데이트 확인") {
-                        Task { await model.checkForUpdatesNow() }
-                    }
-                    .disabled(model.isLoading)
-                    Text("앱 목록과 스토어 앱 새 버전을 지금 확인합니다")
-                    Divider()
-                    // 켜두는 설정이라 체크로 보인다 (ADR-0073).
-                    Toggle("앱 자동 업데이트", isOn: $autoUpdatesApps)
-                    Text("실행 중이 아닌 앱을 자동으로 최신으로 받습니다")
-                    Toggle("업데이트 알림", isOn: $checksInBackground)
-                    Text("스토어 앱을 닫아도 4시간마다 확인해 알려줍니다")
+                    // 고를 것은 설정 창에 모았다. 메뉴에는 설명을 붙일 자리가 마땅치 않다.
+                    SettingsLink { Text("설정…") }
                     Divider()
                     Button("로그아웃", action: model.signOut)
                 } label: {
@@ -143,21 +128,14 @@ struct CatalogView: View {
                 }
             }
         }
-        // 목록을 읽고, 스토어 앱 자신의 새 버전이 있으면 그 자리에서 갈아끼운다.
+        // 목록을 읽는 주기와 자동 업데이트, 백그라운드 확인 등록은 앱이 맡는다
+        // (`StoreModel.start`). 창을 닫아도 멈추지 않아야 한다.
         //
-        // 읽기만 하면 자기 업데이트는 아래 주기의 첫 차례, 즉 30분 뒤에야 적용된다.
-        // 그 사이 사람은 배너만 보고, 창을 닫으면 그 차례마저 오지 않는다. 자기
-        // 업데이트는 묻지 않는다는 것이 원래 뜻이다 (`watchForUpdates`).
-        .task { await model.checkForUpdatesNow() }
-        // 창을 열어둔 채로 두는 사람이 있다. 목록이 어제 것으로 굳어 있으면
-        // 업데이트가 있어도 모른다.
-        .task { await model.watchForUpdates() }
-        // 로그인한 뒤에 등록한다. 로그인 전에 등록하면 확인할 토큰이 없어 헛돈다. 처음이면
-        // 여기서 알림 권한을 묻는다 (이슈 #74).
-        .task { await BackgroundUpdateCheck.sync() }
-        .onChange(of: checksInBackground) {
-            Task { await BackgroundUpdateCheck.sync() }
-        }
+        // 이 화면에 보인 앱은 본 것으로 기억한다. 창에서 본 앱을 새 앱으로 알리지 않는다
+        // (ADR-0088). 창 없이 읽은 목록은 기억하지 않는다. 사람이 본 것이 아니다. 창이
+        // 최소화됐거나 다른 앱 뒤에 있을 때 읽은 목록도 같다. 앞으로 나올 때 기억한다.
+        .onAppear(perform: markSeenIfWatched)
+        .onChange(of: controlActiveState) { _, _ in markSeenIfWatched() }
         // 방금 한 일을 아래쪽 가운데에 잠깐 띄운다 (`StoreModel.announce`). 툴바 상태 칸에
         // 회색 글자로 두면 눈에 안 띄고, 사라지지 않아 언제 일인지 알 수 없었다. 위쪽에
         // 띄우면 상세의 앱 이름을 가린다.
@@ -180,6 +158,7 @@ struct CatalogView: View {
             .animation(.spring(duration: 0.35), value: model.connectionNotice)
         }
         .onChange(of: model.apps) { _, _ in
+            markSeenIfWatched()
             openLinkedApp()
             // 목록이 있는데 오른쪽이 비어 있으면 화면이 절반만 채워진 것처럼 보인다.
             // 사용자가 고르기 전에도 볼 것이 있게 첫 앱을 미리 편다.
@@ -231,7 +210,7 @@ struct CatalogView: View {
             categoryFilter = nil
             selection = appID
         case .notFound:
-            model.errorMessage = "링크의 앱을 찾을 수 없습니다. 아직 출시되지 않았거나 내려간 앱입니다."
+            model.errorMessage = "이 앱을 찾을 수 없습니다. 아직 출시되지 않았거나 내려간 앱입니다."
         case .wait, nil:
             break
         }
@@ -470,6 +449,8 @@ struct AppDetailView: View {
             .padding(24)
         }
         .task(id: app.id) { await model.loadFeedback(for: app) }
+        // 상세를 연 것을 센다 (ADR-0089).
+        .task(id: app.id) { ClientEvents.shared.record(.appViewed(app.id)) }
     }
 
     /// 피드백을 남길 수 있는 버전.

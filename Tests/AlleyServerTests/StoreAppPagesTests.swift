@@ -77,6 +77,39 @@ struct StoreAppPagesTests {
     }
 
     /// 베이스 번들이 없으면 빌드할 것이 없다. 버튼은 꺼져 있지만 요청이 직접 올 수 있다.
+    /// 앱 아이콘 옆의 작은 칸 (ADR-0090). 같은 브랜딩 경로로 올리고 지운다.
+    @Test("메뉴 막대 아이콘 칸을 그리고, 올리면 지우기가 나온다")
+    func menuBarIconSlot() async throws {
+        try await withMigratedApp { app in
+            let (admin, token) = try await app.makeUser(email: "admin@example.com", role: .admin)
+
+            try await app.testing().test(.GET, "/admin/store-app", headers: .sessionCookie(token)) { response in
+                let body = response.body.string
+                #expect(body.contains("메뉴 막대 아이콘"))
+                #expect(body.contains("action=\"/admin/settings/branding/menu-bar-icon\""))
+                #expect(body.contains("data-image-rule=\"atLeast:36\""))
+                #expect(body.contains("기본 가게 모양"))
+                #expect(!body.contains("/admin/settings/branding/menu-bar-icon/remove"))
+            }
+
+            try await BrandingAssetService.accept(
+                kind: .menuBarIcon,
+                data: PNGFixture.png(width: 64, height: 64),
+                by: admin,
+                storage: app.useFakeStorage(),
+                on: app.db,
+                logger: app.logger
+            )
+
+            try await app.testing().test(.GET, "/admin/store-app", headers: .sessionCookie(token)) { response in
+                let body = response.body.string
+                #expect(body.contains("/branding/menu-bar-icon.png?v="))
+                #expect(body.contains("/admin/settings/branding/menu-bar-icon/remove"))
+                #expect(body.contains("64×64"))
+            }
+        }
+    }
+
     @Test("베이스 번들 없이 빌드하려 하면 무엇이 없는지 말한다")
     func buildRequiresBaseBundle() async throws {
         try await withMigratedApp { app in

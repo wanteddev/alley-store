@@ -87,7 +87,7 @@
 | [0077](0077-mcp-edits-app-details-and-screenshots.md) | MCP 로 앱 상세의 글과 스크린샷을 고친다 | 수락됨 | 2026-10-13 |
 | [0078](0078-connection-failures-show-as-a-banner.md) | 스토어 앱의 연결 실패는 얼럿이 아니라 사라지지 않는 배너로 알린다 | 수락됨 | 2026-10-12 |
 | [0079](0079-app-video-goes-through-a-presigned-redirect.md) | 앱 동영상은 하나만 두고, 로그인 확인 뒤 스토리지 주소로 넘겨 튼다 | 수락됨 | 2026-10-26 |
-| [0080](0080-store-app-checks-updates-through-a-bundled-launch-agent.md) | 스토어 앱이 꺼져 있을 때의 업데이트 확인은 번들 안 LaunchAgent 가 같은 실행 파일로 한다 | 수락됨 | 2026-10-26 |
+| [0080](0080-store-app-checks-updates-through-a-bundled-launch-agent.md) | 스토어 앱이 꺼져 있을 때의 업데이트 확인은 번들 안 LaunchAgent 가 같은 실행 파일로 한다 | 일부 대체됨(ADR-0088) | 2026-10-26 |
 | [0081](0081-monthly-store-digest-is-a-separate-opt-in.md) | 스토어 월간 소식은 주간과 따로 켜는 칸으로 두고, 같은 글을 한 달치로 묶는다 | 수락됨 | 2026-10-27 |
 | [0082](0082-send-release-news-later-for-the-latest-release.md) | 알리지 않고 출시한 가장 최근 출시본은 나중에 소식을 보낼 수 있다 | 수락됨 | 2026-11-03 |
 | [0083](0083-signing-attempts-split-current-and-history.md) | 서명 시도를 현재와 지난 시도로 나눠 보여준다 | 수락됨 | 2026-11-05 |
@@ -95,6 +95,11 @@
 | [0085](0085-store-issues-provisioning-profiles.md) | 프로비저닝 프로필은 스토어가 발급해 보관하고, 워커가 서명 직전에 넣는다 | 수락됨 | 2026-11-23 |
 | [0086](0086-split-downloads-into-installs-and-updates-by-person.md) | 받아간 기록은 서버가 사람 기준으로 신규 설치와 업데이트로 갈라, 받을 때 적는다 | 수락됨 | 2026-11-26 |
 | [0087](0087-mcp-reads-store-download-stats-for-admins.md) | 다운로드 현황은 관리자에게만, 관리자 경로 하나를 사람 토큰에 열어 MCP 로 읽게 한다 | 수락됨 | 2026-12-21 |
+| [0088](0088-store-app-renews-session-and-notifies-in-background.md) | 스토어 앱이 꺼져 있을 때도 세션을 갱신하고, 로그아웃과 새 앱을 알린다 | 수락됨 | 2026-12-21 |
+| [0089](0089-store-app-usage-metrics-on-own-server.md) | 스토어 앱 사용 지표는 기기 머리글과 행동 이벤트로 자체 서버에 남기고, 관리자만 집계를 본다 | 일부 대체됨(ADR-0090) | 2026-12-21 |
+| [0090](0090-store-app-stays-in-menu-bar.md) | 스토어 앱은 기본으로 메뉴 막대에 상주하고, 창이 없을 때는 Dock 에서 빠진다 | 일부 대체됨(ADR-0092) | 2026-12-21 |
+| [0091](0091-new-app-channel-and-weekly-developer-report.md) | 첫 출시는 스토어의 새 앱 출시 채널에 묻지 않고 올리고, 개발자에게는 내 앱 주간 리포트를 보낸다 | 수락됨 | 2026-12-21 |
+| [0092](0092-store-app-settings-window.md) | 스토어 앱 설정은 설정 창으로 옮기고, 메뉴 막대·자동 실행·Dock 숨기기를 따로 고른다 | 수락됨 | 2026-12-22 |
 
 ## 언제 쓰나
 

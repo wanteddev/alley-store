@@ -84,6 +84,25 @@ public final class StoreSettings: Model, @unchecked Sendable {
     @OptionalField(key: "membership_expires_on")
     public var membershipExpiresOn: String?
 
+    /// 어떤 앱이든 처음 출시되면 알릴 Slack 채널 ID (ADR-0091). 비어 있으면 알리지 않는다.
+    ///
+    /// **하나만 둔다.** 앱 채널(`ReleaseChannel`)은 앱마다 여럿이지만 이것은 스토어에
+    /// 하나다. 둘이면 같은 첫 출시가 두 곳에 올라가고, 어느 쪽이 공식인지 묻게 된다.
+    @OptionalField(key: "new_app_channel_id")
+    public var newAppChannelID: String?
+
+    /// 등록할 때의 채널 이름. `#` 없이 둔다.
+    @OptionalField(key: "new_app_channel_name")
+    public var newAppChannelName: String?
+
+    @OptionalField(key: "new_app_channel_last_sent_at")
+    public var newAppChannelLastSentAt: Date?
+
+    /// 마지막으로 보내려다 실패한 이유. 성공하면 지운다. 봇이 채널에서 빠지면 그 뒤로
+    /// 조용히 실패한다.
+    @OptionalField(key: "new_app_channel_last_error")
+    public var newAppChannelLastError: String?
+
     /// 마지막으로 설정을 바꾼 사람. 로그인 도메인처럼 위험한 항목이 있어서
     /// 누가 건드렸는지는 남겨둔다.
     @OptionalParent(key: "updated_by")
@@ -147,6 +166,8 @@ extension StoreSettings {
                 ?? base + DefaultBranding.path(for: .logo),
             appIconURL: absolute(assets[.appIcon])
                 ?? base + DefaultBranding.path(for: .appIcon),
+            // 기본으로 돌아가면 비운다. 기본 모양은 스토어 앱이 그린다 (`DefaultBranding.fileName`).
+            menuBarIconURL: absolute(assets[.menuBarIcon]),
             accentColor: accentColor,
             allowedEmailDomains: allowedEmailDomains,
             callbackURLScheme: callbackURLScheme,
@@ -315,6 +336,60 @@ public struct AddMembershipExpiresOnSetting: AsyncMigration {
         }
         try await sql.raw(
             "ALTER TABLE store_settings DROP COLUMN IF EXISTS membership_expires_on"
+        ).run()
+    }
+}
+
+/// 새 앱 출시 채널 (ADR-0091). 스토어에 채널 하나를 두고, 앱마다 첫 출시를 보냈는지 적는다.
+///
+/// **보냈다는 표시는 앱에 둔다.** 버전의 `announced_at` 은 앱 채널에 알린 것이라 뜻이
+/// 다르다. 첫 출시는 앱마다 한 번이므로 앱 줄 하나를 먼저 차지한 요청만 보낸다.
+///
+/// 이미 출시된 적 있는 앱은 보낸 것으로 채운다. 이 칸이 생기기 전에 나온 앱이 철회했다
+/// 다시 나올 때 "새 앱" 으로 올라가지 않게 한다. 원 SQL 이라 다시 돌려도 된다.
+public struct AddNewAppChannel: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: any Database) async throws {
+        guard let sql = database as? any SQLDatabase else {
+            throw MigrationError.needsSQLDatabase
+        }
+        try await sql.raw(
+            """
+            ALTER TABLE store_settings
+            ADD COLUMN IF NOT EXISTS new_app_channel_id text,
+            ADD COLUMN IF NOT EXISTS new_app_channel_name text,
+            ADD COLUMN IF NOT EXISTS new_app_channel_last_sent_at timestamptz,
+            ADD COLUMN IF NOT EXISTS new_app_channel_last_error text
+            """
+        ).run()
+        try await sql.raw(
+            "ALTER TABLE apps ADD COLUMN IF NOT EXISTS new_app_announced_at timestamptz"
+        ).run()
+        try await sql.raw(
+            """
+            UPDATE apps SET new_app_announced_at = now()
+            WHERE new_app_announced_at IS NULL AND EXISTS (
+                SELECT 1 FROM versions v
+                WHERE v.app_id = apps.id AND (v.released_at IS NOT NULL OR v.announced_at IS NOT NULL)
+            )
+            """
+        ).run()
+    }
+
+    public func revert(on database: any Database) async throws {
+        guard let sql = database as? any SQLDatabase else {
+            throw MigrationError.needsSQLDatabase
+        }
+        try await sql.raw("ALTER TABLE apps DROP COLUMN IF EXISTS new_app_announced_at").run()
+        try await sql.raw(
+            """
+            ALTER TABLE store_settings
+            DROP COLUMN IF EXISTS new_app_channel_id,
+            DROP COLUMN IF EXISTS new_app_channel_name,
+            DROP COLUMN IF EXISTS new_app_channel_last_sent_at,
+            DROP COLUMN IF EXISTS new_app_channel_last_error
+            """
         ).run()
     }
 }

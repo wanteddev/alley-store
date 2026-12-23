@@ -61,7 +61,10 @@ struct Credentials {
     /// 예전에는 지우고 넣었다. 지우기가 실패하면 넣기도 "이미 있음" 으로 실패했고, 둘 다
     /// 결과를 버렸다. 로그인은 메모리에만 남았고, 앱을 다시 켜면(업데이트가 그렇다)
     /// 처음 설치한 빌드가 넣어둔 만료된 토큰을 읽어 로그아웃됐다.
-    func setToken(_ token: String?, for server: URL) {
+    ///
+    /// 키체인에 남겼으면 true. 실패는 여기서 기록하므로 대개 결과를 볼 필요가 없다.
+    @discardableResult
+    func setToken(_ token: String?, for server: URL) -> Bool {
         let query = baseQuery(for: server)
 
         guard let token else {
@@ -69,19 +72,19 @@ struct Credentials {
             guard deleted == errSecInvalidOwnerEdit else {
                 if deleted != errSecSuccess, deleted != errSecItemNotFound {
                     Self.log.error("키체인의 토큰을 지우지 못했습니다: \(Self.describe(deleted), privacy: .public)")
+                    return false
                 }
-                return
+                return true
             }
             // 지울 수 없으면 표시 값으로 덮는다. 읽을 때 토큰이 없는 것으로 본다.
-            update(query, to: Self.signedOutMarker)
-            return
+            return update(query, to: Self.signedOutMarker)
         }
 
         let value = Data(token.utf8)
         let updated = SecItemUpdate(query as CFDictionary, [kSecValueData as String: value] as CFDictionary)
         switch updated {
         case errSecSuccess:
-            return
+            return true
         case errSecItemNotFound:
             var attributes = query
             attributes[kSecValueData as String] = value
@@ -90,9 +93,12 @@ struct Credentials {
             let added = SecItemAdd(attributes as CFDictionary, nil)
             if added != errSecSuccess {
                 Self.log.error("키체인에 토큰을 넣지 못했습니다: \(Self.describe(added), privacy: .public)")
+                return false
             }
+            return true
         default:
             Self.log.error("키체인의 토큰을 바꾸지 못했습니다: \(Self.describe(updated), privacy: .public)")
+            return false
         }
     }
 
@@ -102,11 +108,13 @@ struct Credentials {
     /// 돌려주고 값은 그대로 둔다. 토큰은 JWT 라 이 값과 겹치지 않는다.
     static let signedOutMarker = Data("signed-out".utf8)
 
-    private func update(_ query: [String: Any], to value: Data) {
+    private func update(_ query: [String: Any], to value: Data) -> Bool {
         let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: value] as CFDictionary)
         if status != errSecSuccess {
             Self.log.error("키체인의 토큰을 비우지 못했습니다: \(Self.describe(status), privacy: .public)")
+            return false
         }
+        return true
     }
 
     /// 실패를 버리지 않는다. 키체인이 조용히 실패하면 사람에게는 "로그인이 자꾸 풀린다"

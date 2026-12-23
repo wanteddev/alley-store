@@ -100,6 +100,11 @@ public struct AppDTO: Codable, Sendable, Identifiable, Equatable {
     public var updateCount: Int?
     /// 현재 조직에 출시된 최신 버전. 아직 출시본이 없으면 nil.
     public var latestReleasedVersion: VersionDTO?
+    /// 이 앱이 처음 출시된 때. 가장 먼저 출시된 버전의 출시 시각이다.
+    ///
+    /// 스토어 앱 메뉴 막대의 "새 앱" 이 출시 7일 동안은 본 적이 있어도 남기는 데 쓴다
+    /// (ADR-0090). 목록(`GET /api/v1/apps`)에만 싣는다. 출시본이 없거나 예전 서버면 nil 이다.
+    public var firstReleasedAt: Date?
     /// 별점 요약. 목록에서도 보여주므로 앱과 함께 내려준다.
     public var rating: RatingSummary?
     /// 이 앱이 스토어 앱 자신인가.
@@ -143,6 +148,7 @@ public struct AppDTO: Codable, Sendable, Identifiable, Equatable {
         installCount: Int? = nil,
         updateCount: Int? = nil,
         latestReleasedVersion: VersionDTO? = nil,
+        firstReleasedAt: Date? = nil,
         rating: RatingSummary? = nil,
         isStoreApp: Bool? = nil,
         shareURL: String? = nil,
@@ -166,6 +172,7 @@ public struct AppDTO: Codable, Sendable, Identifiable, Equatable {
         self.installCount = installCount
         self.updateCount = updateCount
         self.latestReleasedVersion = latestReleasedVersion
+        self.firstReleasedAt = firstReleasedAt
         self.rating = rating
         self.isStoreApp = isStoreApp
         self.shareURL = shareURL

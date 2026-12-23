@@ -53,4 +53,22 @@ enum Josa {
         case nil: return word + "(으)로"
         }
     }
+
+    /// 앱 이름 뒤의 이/가.
+    ///
+    /// 앱 이름은 대개 영문이라 `final(of:)` 로는 "이(가)" 가 된다. 알림 제목 첫머리라 눈에
+    /// 띈다. 영문은 끝 글자로 어림한다. m, n, l 로 끝나면 받침으로 읽히고("DrawScreen이"),
+    /// 나머지는 모음으로 끝나는 것으로 본다("Usami가", "Picboard가"). 틀릴 때가 있어도
+    /// 대부분 맞고, "이(가)" 보다 덜 거슬린다. 한글과 숫자는 `final(of:)` 를 따른다.
+    static func subject(appName word: String) -> String {
+        if let last = word.trimmingCharacters(in: .whitespaces).unicodeScalars.last,
+           last.isASCII, last.properties.isAlphabetic {
+            return word + ("mnlMNL".unicodeScalars.contains(last) ? "이" : "가")
+        }
+        switch final(of: word) {
+        case .none?: return word + "가"
+        case .rieul?, .other?: return word + "이"
+        case nil: return word + "이(가)"
+        }
+    }
 }

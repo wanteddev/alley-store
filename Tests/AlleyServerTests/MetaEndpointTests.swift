@@ -165,6 +165,26 @@ struct StoreMetaConversionTests {
         #expect(settings.toMeta(callbackURLScheme: "x", signsInWithGoogle: true).signsInWithGoogle == true)
     }
 
+    /// 올리지 않았으면 비운다. 스토어 앱은 비어 있으면 직접 그린 기본 그림을 쓴다 (ADR-0090).
+    @Test("메뉴 막대 아이콘은 올렸을 때만 주소를 싣는다")
+    func menuBarIconOnlyWhenUploaded() {
+        let settings = StoreSettings(storeName: "Example Store")
+        let none = settings.toMeta(callbackURLScheme: "x", publicBaseURL: "https://store.example.com/")
+        #expect(none.menuBarIconURL == nil)
+        // 앱 아이콘은 올리지 않아도 제품 기본 그림 주소가 간다. 둘의 규칙이 다르다.
+        #expect(none.appIconURL == "https://store.example.com/branding/app-icon.png")
+
+        let asset = BrandingAsset(
+            kind: .menuBarIcon, storageKey: "branding/menu-bar-icon-x.png",
+            contentType: "image/png", width: 64, height: 64, byteCount: 100
+        )
+        asset.updatedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let uploaded = settings.toMeta(
+            callbackURLScheme: "x", assets: [.menuBarIcon: asset], publicBaseURL: "https://store.example.com"
+        )
+        #expect(uploaded.menuBarIconURL == "https://store.example.com/branding/menu-bar-icon.png?v=1700000000")
+    }
+
     /// 새 앱이 이 값을 모르는 예전 서버에 붙어도 메타를 읽을 수 있어야 한다.
     @Test("로그인 방식이 없는 예전 메타도 읽는다")
     func olderMetaWithoutSignInProviderStillDecodes() throws {
@@ -174,6 +194,7 @@ struct StoreMetaConversionTests {
         """
         let meta = try JSONDecoder().decode(StoreMeta.self, from: Data(json.utf8))
         #expect(meta.signsInWithGoogle == nil)
+        #expect(meta.menuBarIconURL == nil)
     }
 }
 

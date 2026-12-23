@@ -99,6 +99,9 @@ public enum BrandingAssetKind: String, Codable, Sendable, CaseIterable {
     case logo
     /// 스토어 앱 번들에 `.icns` 로 들어가는 그림 (ADR-0046).
     case appIcon = "app-icon"
+    /// 스토어 앱의 메뉴 막대 아이콘 (ADR-0090). 번들에 넣지 않고 스토어 앱이 `/api/v1/meta`
+    /// 로 받아 간다. 올리지 않으면 스토어 앱이 그리는 기본 가게 모양을 쓴다.
+    case menuBarIcon = "menu-bar-icon"
 
     /// 화면에 적는 이름. 실패 문구와 폼 라벨이 한 곳에서 나온다.
     public var label: String {
@@ -106,6 +109,7 @@ public enum BrandingAssetKind: String, Codable, Sendable, CaseIterable {
         case .favicon: "파비콘"
         case .logo: "로고"
         case .appIcon: "앱 아이콘"
+        case .menuBarIcon: "메뉴 막대 아이콘"
         }
     }
 
@@ -124,6 +128,8 @@ public enum BrandingAssetKind: String, Codable, Sendable, CaseIterable {
         case .favicon: .atLeast(32)
         case .logo: .atLeast(256)
         case .appIcon: .exactly(ICNSWriter.acceptedEdges)
+        // 메뉴 막대에는 18pt 로 그린다. 배율 화면에서 흐려지지 않을 만큼(2배)만 받는다.
+        case .menuBarIcon: .atLeast(36)
         }
     }
 
@@ -133,6 +139,7 @@ public enum BrandingAssetKind: String, Codable, Sendable, CaseIterable {
         case .favicon: 512
         case .logo: 512
         case .appIcon: 1024
+        case .menuBarIcon: 64
         }
     }
 

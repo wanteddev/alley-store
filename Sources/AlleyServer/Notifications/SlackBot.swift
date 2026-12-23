@@ -321,20 +321,43 @@ private protocol SlackResponse: Content {
     var needed: String? { get }
 }
 
-/// Slack Block Kit 블록. 출시 소식이 쓰는 두 가지만 둔다.
+/// Slack Block Kit 블록. 출시 소식과 새 앱 소식(ADR-0091)이 쓰는 것만 둔다.
 public enum SlackBlock: Codable, Sendable, Equatable {
     /// 본문 한 덩어리. mrkdwn 이다.
     case section(String)
+    /// 본문 오른쪽에 그림 하나를 붙인 덩어리. 새 앱 소식이 앱 아이콘을 싣는다.
+    ///
+    /// Slack 이 그 주소를 직접 받아간다. 받지 못하면 글 전체를 거절한다.
+    case sectionWithImage(String, imageURL: String, altText: String)
     /// 작은 회색 글씨 한 줄. mrkdwn 이다.
     case context(String)
+    /// 누르면 주소로 가는 단추 하나.
+    case linkButton(String, url: String)
 
     private struct Text: Codable, Equatable {
         var type = "mrkdwn"
         var text: String
     }
 
+    private struct PlainText: Codable, Equatable {
+        var type = "plain_text"
+        var text: String
+    }
+
+    private struct Image: Codable, Equatable {
+        var type = "image"
+        var image_url: String
+        var alt_text: String
+    }
+
+    private struct Button: Codable, Equatable {
+        var type = "button"
+        var text: PlainText
+        var url: String
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case type, text, elements
+        case type, text, elements, accessory
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -343,9 +366,16 @@ public enum SlackBlock: Codable, Sendable, Equatable {
         case .section(let text):
             try container.encode("section", forKey: .type)
             try container.encode(Text(text: text), forKey: .text)
+        case .sectionWithImage(let text, let imageURL, let altText):
+            try container.encode("section", forKey: .type)
+            try container.encode(Text(text: text), forKey: .text)
+            try container.encode(Image(image_url: imageURL, alt_text: altText), forKey: .accessory)
         case .context(let text):
             try container.encode("context", forKey: .type)
             try container.encode([Text(text: text)], forKey: .elements)
+        case .linkButton(let label, let url):
+            try container.encode("actions", forKey: .type)
+            try container.encode([Button(text: PlainText(text: label), url: url)], forKey: .elements)
         }
     }
 
@@ -355,8 +385,16 @@ public enum SlackBlock: Codable, Sendable, Equatable {
         case "context":
             let elements = try container.decode([Text].self, forKey: .elements)
             self = .context(elements.first?.text ?? "")
+        case "actions":
+            let button = try container.decode([Button].self, forKey: .elements).first
+            self = .linkButton(button?.text.text ?? "", url: button?.url ?? "")
         default:
-            self = .section(try container.decode(Text.self, forKey: .text).text)
+            let text = try container.decode(Text.self, forKey: .text).text
+            if let image = try container.decodeIfPresent(Image.self, forKey: .accessory) {
+                self = .sectionWithImage(text, imageURL: image.image_url, altText: image.alt_text)
+            } else {
+                self = .section(text)
+            }
         }
     }
 }

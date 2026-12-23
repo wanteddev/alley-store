@@ -51,6 +51,8 @@ public enum APIPath {
     /// CLI 가 일회용 코드를 사람 토큰으로 바꾸는 자리 (ADR-0064).
     public static let cliTokenExchange = "\(apiRoot)/auth/cli/token"
     public static let currentUser = "\(apiRoot)/me"
+    /// 스토어 앱이 행동 이벤트를 남기는 자리 (ADR-0089). 로그인 없이도 받는다.
+    public static let clientEvents = "\(apiRoot)/client-events"
 
     // MARK: - 앱 / 버전
 
@@ -189,6 +191,9 @@ public enum APIPath {
     /// 다운로드 현황과 달별 추이 (ADR-0087). `months` 로 몇 달을 볼지 정한다.
     public static let adminDownloadStats = "\(adminRoot)/stats/downloads"
     public static let monthsQueryItem = "months"
+    /// 스토어 앱 사용 현황 (ADR-0089). `days` 로 며칠을 볼지 정한다.
+    public static let adminClientStats = "\(adminRoot)/stats/clients"
+    public static let daysQueryItem = "days"
 
     /// 운영 파이프라인이 쓰는 경로. 운영 토큰으로 인증한다 (ADR-0043).
     public static let operatorRoot = "\(apiRoot)/ops"

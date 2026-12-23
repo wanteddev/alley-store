@@ -243,7 +243,11 @@ enum StoreAppBundleRewriter {
     /// 그 스크립트는 셸이라 이 코드를 부를 수 없다. 두 벌이 존재하는 것을 없앨 수는
     /// 없으니, 대신 갈라지는 것을 시험이 잡는다(`StoreAppInfoPlistTests`).
     static func infoPlist(_ branding: Branding) -> String {
+        // 화면 글이 한국어라 시스템이 넣는 메뉴(설정…, 편집, 보기)도 한국어로 맞춘다. 번들에 언어
+        // 묶음이 없으면 이 값이 앱의 언어가 된다. 없으면 영어로 나와 직접 넣은 메뉴와 섞였다.
         var entries = """
+                <key>CFBundleDevelopmentRegion</key>
+                <string>ko</string>
                 <key>CFBundleName</key>
                 <string>\(escaped(branding.appName))</string>
                 <key>CFBundleDisplayName</key>

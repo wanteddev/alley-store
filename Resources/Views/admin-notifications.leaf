@@ -17,6 +17,80 @@
     #extend("alert-delivery")
 </section>
 
+<!-- 앱 채널은 앱 관리자가 걸고 출시할 때마다 묻는다. 이것은 스토어에 하나를 걸고 묻지
+     않는다 (ADR-0091). 모양은 앱 상세의 출시 소식 알림과 맞춘다. -->
+<section class="section" id="new-app-channel">
+    <h2 class="section-title">새 앱 출시 채널</h2>
+    <p class="page-lead">
+        어떤 앱이든 처음 출시되면 이 Slack 채널에 알립니다. 업데이트는 올리지 않습니다.
+        업데이트 소식은 앱마다 앱 상세의 출시 소식 알림에서 정합니다.
+    </p>
+
+    #if(newAppChannel.error):
+    <p class="notice notice-error">#(newAppChannel.error)</p>
+    #endif
+
+    #if(!newAppChannel.botReady):
+    <p class="notice notice-warn">
+        <strong>Slack 봇이 연결되어 있지 않아 새 앱 소식을 보낼 수 없습니다.</strong>
+        서버 환경변수 <code>SLACK_BOT_TOKEN</code> 을 넣고 다시 띄우면 됩니다.
+    </p>
+    #else:
+    #if(newAppChannel.channel):
+    <div class="table-scroll">
+    <table class="table">
+        <thead>
+            <tr>
+                <th class="table-fill">채널</th>
+                <th class="table-tight">마지막 발송</th>
+                <th class="table-tight"><span class="visually-hidden">지우기</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td class="table-fill">
+                    <span class="table-strong">#(newAppChannel.channel.name)</span>
+                    #if(newAppChannel.channel.lastError):
+                    <span class="table-note">#(newAppChannel.channel.lastError)</span>
+                    #endif
+                </td>
+                <td class="table-tight table-muted">
+                    #if(newAppChannel.channel.lastSentAt):#(newAppChannel.channel.lastSentAt)#else:보낸 적 없음#endif
+                </td>
+                <td class="table-tight">
+                    <form class="row-form" method="post" action="#(newAppChannel.channel.deletePath)">
+                        <button class="button" type="submit">지우기</button>
+                    </form>
+                </td>
+            </tr>
+        </tbody>
+    </table>
+    </div>
+    #endif
+
+    <form class="form" method="post" action="#(newAppChannel.saveAction)">
+        <label class="field">
+            <span class="field-label">Slack 채널</span>
+            <input class="input" type="text" name="channel" required placeholder="#mac-apps"
+                   autocapitalize="off" autocorrect="off" spellcheck="false">
+            <span class="field-note">
+                #if(newAppChannel.botHandle):
+                채널에 <strong>@#(newAppChannel.botHandle)</strong> 봇을 먼저 초대하세요. 채널에서
+                <code>/invite @#(newAppChannel.botHandle)</code> 를 보내면 됩니다.
+                #else:
+                채널에 스토어의 Slack 봇을 먼저 초대하세요. 채널에서 <code>/invite</code> 로
+                봇을 부르면 됩니다.
+                #endif
+                채널은 하나만 둘 수 있습니다.
+            </span>
+        </label>
+        <div class="form-actions">
+            <button class="button" type="submit">저장</button>
+        </div>
+    </form>
+    #endif
+</section>
+
 <script src="/alert-delivery.js?v=#(page.assetVersion)" defer></script>
 #endexport
 #endextend
