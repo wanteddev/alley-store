@@ -593,4 +593,36 @@ struct StoreUsageBoundaryTests {
             #expect(twoDays.last7Days.devices == 2)
         }
     }
+
+    /// 조회하는 사이 자정이 지나 다음 날 것이 쌓인 경우다. 합계에만 끼면 일별과 어긋난다.
+    @Test("조회를 시작한 날 다음 날의 기록은 세지 않는다")
+    func excludesNextDay() async throws {
+        try await withMigratedApp { app in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .current
+            let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date())))
+                .addingTimeInterval(60 * 60)
+            let device = UUID()
+            try await StoreClientRecorder.write(
+                StoreClientSighting(
+                    client: StoreClientHeader(deviceID: device, build: "60", osVersion: "15.2", mode: .foreground),
+                    userID: nil, auth: .unknown
+                ),
+                now: tomorrow, timeZone: .current, on: app.db
+            )
+            let sql = try #require(app.db as? any SQLDatabase)
+            try await sql.raw(
+                """
+                INSERT INTO store_client_events (id, device_id, kind, created_at)
+                VALUES (\(bind: UUID()), \(bind: device), \(bind: ClientEventDTO.Kind.appViewed.rawValue), \(bind: tomorrow))
+                """
+            ).run()
+
+            let today = try await usage(app, days: 1)
+            #expect(today.devices == 0)
+            #expect(today.last7Days.devices == 0)
+            #expect(today.daily.map(\.foreground.devices) == [0])
+            #expect(today.events.isEmpty)
+        }
+    }
 }

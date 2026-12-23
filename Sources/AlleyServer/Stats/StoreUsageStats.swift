@@ -25,6 +25,9 @@ enum StoreUsageStats {
         }
 
         let windowStart = start(daysBack: days)
+        // 끝도 처음에 정한다. 조회하는 사이 자정이 지나면 다음 날 것이 합계에만 끼고 일별에는 빠진다.
+        let windowEnd = calendar.date(byAdding: .day, value: 1, to: today) ?? now
+        let todayLabel = label(today)
         let labels = (0..<days).reversed().compactMap { offset in
             calendar.date(byAdding: .day, value: -offset, to: today).map(label)
         }
@@ -58,6 +61,7 @@ enum StoreUsageStats {
                 COUNT(DISTINCT user_id) FILTER (WHERE day >= CAST(\(bind: start30) AS date) AND signed_in) AS people30
               FROM store_client_days
              WHERE day >= CAST(\(bind: earliest) AS date)
+               AND day <= CAST(\(bind: todayLabel) AS date)
             """
         ).first() {
             result.devices = int(row, "devices")
@@ -92,6 +96,7 @@ enum StoreUsageStats {
                    COUNT(*) FILTER (WHERE signed_out) AS signed_out
               FROM store_client_days
              WHERE day >= CAST(\(bind: windowLabel) AS date)
+               AND day <= CAST(\(bind: todayLabel) AS date)
              GROUP BY day
             """
         ).all() {
@@ -115,6 +120,7 @@ enum StoreUsageStats {
                    kind, notification, COUNT(*) AS n
               FROM store_client_events
              WHERE created_at >= \(bind: windowStart)
+               AND created_at < \(bind: windowEnd)
              GROUP BY 1, 2, 3
             """
         ).all() {
@@ -151,6 +157,7 @@ enum StoreUsageStats {
              WHERE e.kind = \(bind: ClientEventDTO.Kind.appViewed.rawValue)
                AND e.app_id IS NOT NULL
                AND e.created_at >= \(bind: windowStart)
+               AND e.created_at < \(bind: windowEnd)
              GROUP BY e.app_id, a.name
              ORDER BY devices DESC, views DESC, e.app_id
              LIMIT \(unsafeRaw: String(StoreUsageDTO.topAppsLimit))
