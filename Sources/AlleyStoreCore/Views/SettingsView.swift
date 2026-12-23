@@ -1,4 +1,5 @@
 import AlleyShared
+import AppKit
 import SwiftUI
 
 /// 설정 창. 앱 메뉴의 "설정…"(⌘,), 메뉴 막대 패널, 계정 메뉴에서 연다.
@@ -10,6 +11,7 @@ import SwiftUI
 /// 할 일이 없는 정보라 넣지 않는다.
 struct SettingsView: View {
     @Environment(StoreModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     /// 이 맥에만 둔다 (ADR-0073). 기본값은 `UpdatePreferences` 와 같아야 한다.
     @AppStorage(UpdatePreferences.appsKey) private var autoUpdatesApps = UpdatePreferences.defaultValue
@@ -20,6 +22,8 @@ struct SettingsView: View {
     @AppStorage(UpdatePreferences.hidesDockIconKey) private var hidesDockIcon = false
     /// 로그인 항목이 실제로 들어가 있는가. 창을 열 때와 토글을 바꾼 뒤 다시 읽는다.
     @State private var loginItemEnabled = MenuBarPresence.isLoginItemEnabled
+    /// 이 창에서 누른 로그인이 실패한 이유.
+    @State private var signInError: String?
 
     /// 저장된 값이 켜져 있어도 시스템 설정에서 지웠거나 껐으면 꺼진 것으로 보인다. 그때 켜면 다시
     /// 넣고, 시스템 설정에서 끈 것이면 그 자리를 연다. 앱이 대신 켤 수 없다.
@@ -40,7 +44,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("계정") {
-                AccountRow()
+                AccountRow(signInError: $signInError)
             }
             Section("업데이트") {
                 Toggle(isOn: $autoUpdatesApps) {
@@ -94,10 +98,32 @@ struct SettingsView: View {
             loginItemEnabled = MenuBarPresence.isLoginItemEnabled
             MenuBarPresence.isSettingsOpen = true
             MenuBarPresence.applyActivationPolicy(hasWindow: model.isWindowOpen)
+            StoreWindow.open = openWindow
         }
         .onDisappear {
             MenuBarPresence.isSettingsOpen = false
             MenuBarPresence.applyActivationPolicy(hasWindow: model.isWindowOpen)
+            StoreWindow.open = nil
+        }
+        // 시스템 설정에서 로그인 항목을 승인하고 돌아오면 그때 켜진다. 앱이 승인을 기다릴 수는
+        // 없으니 돌아온 때 다시 읽는다.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginItemEnabled = MenuBarPresence.isLoginItemEnabled
+        }
+        // 설정 창에서 누른 로그인이 실패하면 이 창에 이유를 보인다. 모델의 오류를 그대로 보면
+        // 주기 확인의 서버 오류처럼 설정과 무관한 것까지 여기 뜨고, 스토어 창이 있으면 그 창에도
+        // 함께 뜬다. 그래서 로그인 결과만 따로 받아 이 창에서만 띄운다.
+        .alert(
+            "문제가 생겼습니다",
+            isPresented: .init(
+                get: { signInError != nil },
+                set: { if !$0 { signInError = nil } }
+            ),
+            presenting: signInError
+        ) { _ in
+            Button("확인", role: .cancel) {}
+        } message: { message in
+            Text(message)
         }
     }
 
@@ -109,6 +135,8 @@ struct SettingsView: View {
 /// 설정 창 맨 위의 계정 줄. 누구로 로그인했는지 보이고, 나가거나 들어온다.
 private struct AccountRow: View {
     @Environment(StoreModel.self) private var model
+    /// 이 줄에서 누른 로그인이 실패한 이유. 설정 창이 얼럿으로 띄운다.
+    @Binding var signInError: String?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -126,7 +154,14 @@ private struct AccountRow: View {
                 Text("로그인하면 앱을 받고 업데이트 소식을 받을 수 있습니다.")
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("로그인") { Task { await model.signIn() } }
+                Button("로그인") {
+                    Task {
+                        // 로그인 실패는 이 창이 띄운다. 모델에 남기면 스토어 창도 같은 얼럿을 띄운다.
+                        if let error = await model.signIn(reportsFailure: false) {
+                            signInError = error.localizedDescription
+                        }
+                    }
+                }
                     .buttonStyle(.borderedProminent)
                     // 서버에 붙기 전에는 어디로 로그인할지 모른다.
                     .disabled(model.isWaitingForBrowser || !isSignedOut)

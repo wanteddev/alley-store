@@ -144,7 +144,25 @@ struct BrandingAssetPathTests {
             contentType: "image/png", width: 512, height: 512, byteCount: 1024
         )
         asset.updatedAt = Date(timeIntervalSince1970: 1_700_000_000)
-        #expect(asset.versionedPath == "/branding/favicon.png?v=1700000000")
+        #expect(asset.versionedPath == "/branding/favicon.png?v=x")
+    }
+
+    /// 올린 시각은 초 단위라 같은 초에 두 번 올리면 겹친다. 스토어 앱은 주소가 같으면 다시 받지 않는다.
+    @Test("같은 초에 두 번 올려도 주소가 다르다")
+    func versionedPathDiffersWithinSameSecond() {
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+        let paths = (0..<2).map { _ in
+            let asset = BrandingAsset(
+                kind: .menuBarIcon, storageKey: "prefix/" + BrandingAsset.objectKey(kind: .menuBarIcon),
+                contentType: "image/png", width: 64, height: 64, byteCount: 100
+            )
+            asset.updatedAt = stamp
+            return asset.versionedPath
+        }
+        #expect(paths[0] != paths[1])
+        #expect(paths[0].hasPrefix("/branding/menu-bar-icon.png?v="))
+        // 저장 키의 앞자리(접두사, 폴더)는 주소에 새지 않는다.
+        #expect(paths[0].split(separator: "=").last?.contains("/") == false)
     }
 }
 

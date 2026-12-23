@@ -61,6 +61,8 @@ enum DeveloperReport {
         var delivered = 0
         var unreachable = 0
         var retrying = false
+        // 차지하지 못해 건너뛴 사람. 다른 서버가 보내는 중이거나, 차지하다 오류가 났다.
+        var skipped: [String] = []
         for (person, appIDs) in recipients {
             guard let personID = person.id,
                   let message = compose(Report(
@@ -71,7 +73,10 @@ enum DeveloperReport {
                   ))
             else { continue }
             let key = "developer:\(period.key):\(personID.uuidString)"
-            guard await WeeklyDigest.claim(key, on: database, logger: logger) else { continue }
+            guard await WeeklyDigest.claim(key, on: database, logger: logger) else {
+                skipped.append(key)
+                continue
+            }
             switch await notifier.reach(person: person, message: message) {
             case .delivered:
                 delivered += 1
@@ -89,7 +94,20 @@ enum DeveloperReport {
             // 다른 서버가 먼저 다 했다고 적었어도 이 사람이 남았다. 다음 시간에 다시 모은다.
             await WeeklyDigest.unclaim(doneKey, on: database, logger: logger)
         } else {
+            // **다 했다고 먼저 적고, 그 뒤에 건너뛴 사람의 기록이 아직 있는지 본다.** 보내던 다른
+            // 서버가 실패해 내려놓았거나 차지하다 오류가 났으면 기록이 없다. 그때 다 했다고
+            // 남기면 그 사람은 이번 주에 못 받는다.
+            //
+            // 순서가 반대면 틈이 생긴다. 여기서 기록을 본 뒤에 다른 서버가 그 사람을 내려놓고
+            // "다 했다" 까지 지우면, 그다음 여기서 적은 "다 했다" 가 남는다. 이 순서면 다른
+            // 서버가 내려놓은 것이 이 확인보다 앞이면 여기서, 뒤면 그 서버가 "다 했다" 를 지운다.
             _ = await WeeklyDigest.claim(doneKey, on: database, logger: logger)
+            for key in skipped {
+                if !(await WeeklyDigest.isClaimed(key, on: database, logger: logger)) {
+                    await WeeklyDigest.unclaim(doneKey, on: database, logger: logger)
+                    break
+                }
+            }
         }
         if delivered > 0 || unreachable > 0 {
             logger.notice("내 앱 주간 리포트 [\(period.label), 받은 사람 \(delivered)명, 닿을 길이 없는 사람 \(unreachable)명]")

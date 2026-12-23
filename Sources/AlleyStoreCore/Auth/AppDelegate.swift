@@ -122,9 +122,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// **조금 기다렸다가 본다.** 앱이 꺼진 채 링크를 누르면 이 처리기가 첫 창보다 먼저
     /// 불린다. 그때 바로 다시 열면 SwiftUI 가 만들 첫 창과 겹쳐 창이 둘이 될 수 있다.
+    ///
+    /// **스토어 창만 본다.** 설정 창이 떠 있어도 스토어 창이 없으면 링크를 보여줄 곳이 없다.
+    /// 최소화한 스토어 창은 되살린다 (`StoreWindow.bringToFront`).
     private static func showWindowIfNone() async {
         try? await Task.sleep(for: .seconds(1))
-        guard !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+        // 메뉴 막대 패널에서 여는 것과 같다. 창 없이 시작했어도 사람이 부른 창은 닫지 않는다.
+        MenuBarPresence.cancelFirstWindowSuppression()
+        NSApp.activate()
+        if StoreWindow.bringToFront() { return }
+        // 설정 창이 떠 있으면 재실행 이벤트로는 스토어 창이 생기지 않는다. 설정 창이 넘겨 둔 것으로 연다.
+        if let open = StoreWindow.open {
+            log.notice("스토어 창이 없어 새로 엽니다")
+            open(id: storeWindowID)
+            return
+        }
         log.notice("보이는 창이 없어 새로 엽니다")
         do {
             _ = try await NSWorkspace.shared.openApplication(

@@ -356,6 +356,38 @@ struct DeveloperReportTests {
         }
     }
 
+    /// 다른 서버가 한 사람을 차지한 채 보내다 실패하면 그 사람을 내려놓는다. 그 사이 이 서버가
+    /// 그 사람을 건너뛰고 다 했다고 적으면 그 사람은 이번 주에 못 받는다.
+    @Test("건너뛴 사람을 다른 서버가 내려놓았으면 다 했다고 적지 않는다")
+    func keepsGoingWhenSkippedPersonWasReleased() async throws {
+        try await withMigratedApp { app in
+            let fixture = try await seed(on: app)
+            let sql = try #require(app.db as? any SQLDatabase)
+            let week = try #require(WeeklyDigest.dueWeek(at: Self.monday, in: Self.seoul))
+            let ownerKey = "developer:\(week.key):\(try fixture.owner.requireID().uuidString)"
+            // 다른 서버가 소유자를 차지해 보내는 중이다.
+            #expect(await WeeklyDigest.claim(ownerKey, on: app.db, logger: app.logger))
+
+            // 이 서버가 멤버에게 보내는 동안 다른 서버가 소유자에게 못 보내고 내려놓는다.
+            let dm = SideEffectChannel(target: "kim@example.com") {
+                try await sql.raw("DELETE FROM weekly_digests WHERE week = \(bind: ownerKey)").run()
+            }
+            await DeveloperReport.run(
+                on: app, now: Self.monday, timeZone: Self.seoul,
+                notifier: Notifier(database: app.db, channels: [dm], logger: app.logger)
+            )
+            #expect(dm.recorded.endpoints == ["kim@example.com"])
+            #expect(!(await WeeklyDigest.isClaimed("developer:\(week.key):done", on: app.db, logger: app.logger)))
+
+            let later = RecordingChannel(kind: .slackDirectMessage)
+            await DeveloperReport.run(
+                on: app, now: Self.monday.addingTimeInterval(3600), timeZone: Self.seoul,
+                notifier: Notifier(database: app.db, channels: [later], logger: app.logger)
+            )
+            #expect(later.endpoints == ["dev@example.com"])
+        }
+    }
+
     // MARK: - 설정
 
     @Test("올릴 수 있는 앱이 있는 사람만 내 알림에서 리포트 칸을 본다")
@@ -398,6 +430,19 @@ struct DeveloperReportTests {
             #expect(try await User.find(try owner.requireID(), on: app.db)?.notifyDeveloperReport == false)
             #expect(try await User.find(try plain.requireID(), on: app.db)?.notifyDeveloperReport == true)
         }
+    }
+}
+
+/// 정해 둔 이메일에 보낼 때 다른 일을 함께 일으킨다. 다른 서버가 그 사이 한 일을 흉내 낸다.
+private struct SideEffectChannel: NotificationChannel {
+    let kind: NotificationChannelKind = .slackDirectMessage
+    let target: String
+    let effect: @Sendable () async throws -> Void
+    let recorded = RecordingChannel(kind: .slackDirectMessage)
+
+    func send(_ message: NotificationMessage, to endpoint: String) async throws {
+        if endpoint == target { try await effect() }
+        try await recorded.send(message, to: endpoint)
     }
 }
 

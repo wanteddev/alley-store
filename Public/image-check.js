@@ -155,7 +155,7 @@
         // 올리는 동안 칸 위에 파일을 놓으면 칸이 받지 않아(pointer-events) 브라우저가
         // 그 파일을 열며 페이지를 떠난다. 그러면 올리던 것도 끊긴다.
         function swallowDrop(event) {
-            if (submitting) event.preventDefault();
+            if (submitting || (well && well.classList.contains("icon-well-busy"))) event.preventDefault();
         }
         document.addEventListener("dragover", swallowDrop);
         document.addEventListener("drop", swallowDrop);
@@ -163,21 +163,36 @@
         // 뒤로 가기로 돌아오면 브라우저가 떠날 때의 화면을 그대로 꺼내 준다(bfcache).
         // 그대로 두면 끝난 업로드가 영영 돌아가는 것처럼 보이고, 같은 파일을 다시
         // 골라도 값이 같아 change 가 오지 않는다.
+        // 미리보기를 걷고 원래 그림으로 되돌린다. 올라가지 않은 그림이 저장된 것처럼 남지 않게.
+        function restoreOriginal() {
+            var current = well && well.querySelector("img");
+            if (original && current && current !== original) current.replaceWith(original);
+        }
+
         window.addEventListener("pageshow", function (event) {
             if (!event.persisted) return;
             submitting = false;
             setBusy(false);
             input.value = "";
-            var current = well && well.querySelector("img");
-            if (original && current && current !== original) current.replaceWith(original);
+            restoreOriginal();
         });
+
+        // 고를 때마다 번호를 매긴다. 검사나 미리보기를 기다리는 사이 다른 파일을 고르면 새
+        // 처리가 시작되고, 앞선 처리는 깨어난 뒤 자기가 마지막이 아니면 그대로 물러난다.
+        // 그래야 늦게 끝난 앞의 처리가 새로 고른 것과 함께 폼을 한 번 더 보내지 않는다.
+        var latest = 0;
 
         input.addEventListener("change", async function () {
             if (submitting) return;
+            var mine = ++latest;
             var file = input.files[0];
             if (!file) {
+                // 고르기를 취소하면 빈 선택으로 change 가 오는 브라우저가 있다. 검사 중이던 앞의
+                // 처리는 번호가 밀려 물러나므로 여기서 표시를 걷지 않으면 "올리는 중" 이 남는다.
                 note.hidden = true;
                 if (button) button.disabled = false;
+                setBusy(false);
+                restoreOriginal();
                 return;
             }
 
@@ -192,6 +207,7 @@
                 // 파일을 못 읽는 경우다. 여기서 막지 않고 서버에 맡긴다.
                 message = null;
             }
+            if (mine !== latest) return;
 
             note.textContent = message || "";
             note.hidden = !message;
@@ -200,13 +216,15 @@
 
             if (message) {
                 setBusy(false);
+                restoreOriginal();
                 // 같은 파일을 고쳐서 다시 고르면 값이 같아 change 가 안 온다.
                 input.value = "";
                 return;
             }
             if (autoSubmits && form) {
+                await showPreview(file, mine);
+                if (mine !== latest) return;
                 submitting = true;
-                await showPreview(file);
                 form.submit();
             }
         });
@@ -217,7 +235,7 @@
         // 허용해서 `blob:` 은 깨진 그림이 된다. 아이콘은 작아서 읽는 비용도 없다.
         // 그림이 그려진 뒤에 보낸다. 먼저 보내면 페이지를 떠나느라 안 그려질 수 있다.
         // 못 읽거나 오래 걸려도 올리기는 막지 않는다.
-        function showPreview(file) {
+        function showPreview(file, mine) {
             if (!well) return Promise.resolve();
             return new Promise(function (resolve) {
                 var done = false;
@@ -231,6 +249,8 @@
                 var reader = new FileReader();
                 reader.onerror = finish;
                 reader.onload = function () {
+                    // 그 사이 다른 파일을 골랐으면 늦게 읽힌 이 그림으로 새것을 덮지 않는다.
+                    if (mine !== latest) return finish();
                     var preview = well.querySelector("img");
                     if (!preview) {
                         preview = document.createElement("img");

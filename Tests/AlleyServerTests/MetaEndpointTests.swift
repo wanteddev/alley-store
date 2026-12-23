@@ -182,7 +182,7 @@ struct StoreMetaConversionTests {
         let uploaded = settings.toMeta(
             callbackURLScheme: "x", assets: [.menuBarIcon: asset], publicBaseURL: "https://store.example.com"
         )
-        #expect(uploaded.menuBarIconURL == "https://store.example.com/branding/menu-bar-icon.png?v=1700000000")
+        #expect(uploaded.menuBarIconURL == "https://store.example.com/branding/menu-bar-icon.png?v=x")
     }
 
     /// 새 앱이 이 값을 모르는 예전 서버에 붙어도 메타를 읽을 수 있어야 한다.

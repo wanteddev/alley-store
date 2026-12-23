@@ -542,8 +542,8 @@ struct StoreUsageAPITests {
 
 @Suite("스토어 앱 사용 현황 경계")
 struct StoreUsageBoundaryTests {
-    private func usage(_ app: Application, days: Int) async throws -> StoreUsageDTO {
-        try await StoreUsageStats.usage(days: days, timeZone: .current, on: app.db)
+    private func usage(_ app: Application, days: Int, now: Date = Date()) async throws -> StoreUsageDTO {
+        try await StoreUsageStats.usage(days: days, now: now, timeZone: .current, on: app.db)
     }
 
     @Test("다시 로그인하면 로그아웃 기기에서 빠진다")
@@ -591,6 +591,40 @@ struct StoreUsageBoundaryTests {
             #expect(twoDays.devices == 2)
             #expect(twoDays.daily.map(\.foreground.devices) == [1, 1])
             #expect(twoDays.last7Days.devices == 2)
+        }
+    }
+
+    /// 조회하는 사이 자정이 지나 다음 날 것이 쌓인 경우다. 합계에만 끼면 일별과 어긋난다.
+    @Test("조회를 시작한 날 다음 날의 기록은 세지 않는다")
+    func excludesNextDay() async throws {
+        try await withMigratedApp { app in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .current
+            // 기록과 조회가 같은 시각을 본다. 자정 언저리에 돌아도 '내일'이 어긋나지 않는다.
+            let now = Date()
+            let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)))
+                .addingTimeInterval(60 * 60)
+            let device = UUID()
+            try await StoreClientRecorder.write(
+                StoreClientSighting(
+                    client: StoreClientHeader(deviceID: device, build: "60", osVersion: "15.2", mode: .foreground),
+                    userID: nil, auth: .unknown
+                ),
+                now: tomorrow, timeZone: .current, on: app.db
+            )
+            let sql = try #require(app.db as? any SQLDatabase)
+            try await sql.raw(
+                """
+                INSERT INTO store_client_events (id, device_id, kind, created_at)
+                VALUES (\(bind: UUID()), \(bind: device), \(bind: ClientEventDTO.Kind.appViewed.rawValue), \(bind: tomorrow))
+                """
+            ).run()
+
+            let today = try await usage(app, days: 1, now: now)
+            #expect(today.devices == 0)
+            #expect(today.last7Days.devices == 0)
+            #expect(today.daily.map(\.foreground.devices) == [0])
+            #expect(today.events.isEmpty)
         }
     }
 }

@@ -77,11 +77,17 @@ public final class BrandingAsset: Model, @unchecked Sendable {
 extension BrandingAsset {
     /// 캐시를 지나치게 하는 표시가 붙은 공개 주소.
     ///
-    /// 그림을 바꾸면 `updated_at` 이 바뀌고 주소도 바뀐다. 브라우저는 처음 보는
+    /// 그림을 바꾸면 저장 키(`objectKey`)가 바뀌고 주소도 바뀐다. 브라우저는 처음 보는
     /// 주소라 다시 받아간다. 정적 파일에 `?v=` 를 붙이는 것(`AssetVersion`)과 같은
     /// 방법이고, 같은 이유다.
+    ///
+    /// 올린 시각을 쓰지 않는다. 초 단위라 같은 초에 두 번 올리면 주소가 같아서, 첫 그림을
+    /// 받아 둔 스토어 앱이 같은 주소를 보고 다음 그림을 받지 않는다 (`MenuBarIcon.sync`).
     public var versionedPath: String {
-        let stamp = updatedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "0"
+        let file = storageKey.split(separator: "/").last.map(String.init) ?? storageKey
+        let stamp = file
+            .replacingOccurrences(of: "\(kind.rawValue)-", with: "")
+            .replacingOccurrences(of: ".png", with: "")
         return "\(kind.publicPath)?v=\(stamp)"
     }
 }

@@ -5,6 +5,30 @@ import SwiftUI
 /// 스토어 창의 장면 ID. 메뉴 막대에서 창을 열 때 쓴다.
 let storeWindowID = "store"
 
+/// 떠 있는 스토어 창을 찾아 앞으로 가져온다. 메뉴 막대 패널과 알림·링크가 같은 길로 연다.
+@MainActor
+enum StoreWindow {
+    /// 스토어 창을 새로 여는 SwiftUI 동작. 앱 대리자는 SwiftUI 창을 직접 열 길이 없어서, 설정
+    /// 창이 떠 있는 동안 그 창이 넘겨 둔다 (`SettingsView`). 설정 창만 떠 있으면 재실행 이벤트로는
+    /// SwiftUI 가 스토어 창을 만들지 않는다. 보이는 창이 이미 있다고 보기 때문이다.
+    static var open: OpenWindowAction?
+
+    /// 떠 있는 스토어 창이 있으면 앞으로 가져오고 true.
+    ///
+    /// 설정 창도 떠 있을 수 있다. 장면 ID 로 시작하는 스토어 창만 찾는다. 최소화한 창도
+    /// 찾는다. 보이는 창만 찾으면 하나를 더 연다. ⌘H 로 숨긴 앱의 창은 보이지 않는 것으로
+    /// 나오므로 숨김부터 푼다.
+    static func bringToFront() -> Bool {
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        guard let window = NSApp.windows.first(where: {
+            ($0.isVisible || $0.isMiniaturized) && $0.identifier?.rawValue.hasPrefix(storeWindowID) == true
+        }) else { return false }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+}
+
 extension StoreModel {
     /// 업데이트가 있는 앱. 목록과 같은 기준이다 (`catalog`, `state(of:)`). 이름순.
     var menuBarUpdates: [AppDTO] {
@@ -12,8 +36,13 @@ extension StoreModel {
     }
 
     /// 패널과 배지의 새 앱. 모르는 앱에 출시 7일 안의 앱을 더한다 (`NewAppsNotice.listed`).
+    ///
+    /// 7일은 마지막으로 확인한 때부터 잰다. 지금 시각은 지켜보는 값이 아니라서, 목록이 그대로면
+    /// 배지가 다시 셈하지 않아 7일이 지난 앱이 남는다. 확인 시각은 확인할 때마다 바뀐다.
     var menuBarNewApps: [AppDTO] {
-        NewAppsNotice.listed(apps: catalog, installed: installed, isSelf: isSelf, seen: seenApps, now: .now)
+        NewAppsNotice.listed(
+            apps: catalog, installed: installed, isSelf: isSelf, seen: seenApps, now: lastCheckedAt ?? .now
+        )
     }
 
     var menuBarBadge: MenuBarStatus.Badge {
@@ -140,16 +169,7 @@ struct MenuBarPanel: View {
         // 로그인 직후 창 없이 시작했어도 사람이 연 창은 닫지 않는다.
         MenuBarPresence.cancelFirstWindowSuppression()
         NSApp.activate()
-        // 설정 창도 떠 있을 수 있다. 장면 ID 로 시작하는 스토어 창만 찾는다.
-        // 최소화한 창도 찾는다. 보이는 창만 찾으면 하나를 더 연다.
-        if let window = NSApp.windows.first(where: {
-            ($0.isVisible || $0.isMiniaturized) && $0.identifier?.rawValue.hasPrefix(storeWindowID) == true
-        }) {
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            openWindow(id: storeWindowID)
-        }
+        if !StoreWindow.bringToFront() { openWindow(id: storeWindowID) }
     }
 }
 
@@ -208,6 +228,24 @@ private struct SignedInPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
+            // 창의 얼럿은 창이 없으면 안 보인다. 패널에서 누른 설치가 왜 실패했는지 여기서 말한다.
+            if let message = model.errorMessage {
+                Divider()
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(message)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("확인") { model.errorMessage = nil }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+            }
+
             Divider()
 
             HStack {
@@ -215,7 +253,10 @@ private struct SignedInPanel: View {
                     // 목록의 버튼을 차례로 누르는 것과 같다. 동시에 받으면 진행 표시가 뛰고 실패가 겹친다.
                     Button("모두 업데이트") {
                         Task {
-                            for app in updates { await model.install(app) }
+                            // 차례를 기다리는 사이 줄의 버튼이나 자동 업데이트가 먼저 받았을 수 있다.
+                            for app in updates where model.state(of: app) == .updateAvailable {
+                                await model.install(app)
+                            }
                         }
                     }
                     .disabled(!model.progress.isEmpty)
