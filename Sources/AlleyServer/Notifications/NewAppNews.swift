@@ -26,10 +26,17 @@ enum NewAppNews {
             request.logger.info("이미 새 앱 소식을 보낸 앱이라 건너뜁니다 [\(app.bundleID)]")
             return
         }
-        guard let bot = request.application.slackBot,
-              let settings = try? await request.storeSettings(),
-              let channelID = settings.newAppChannelID
-        else { return }
+        guard let bot = request.application.slackBot else { return }
+        let settings: StoreSettings
+        do {
+            settings = try await request.storeSettings()
+        } catch {
+            // 채널이 없는 것과 다르다. 차지한 채 두면 채널이 있어도 이 앱은 영영 알려지지 않는다.
+            request.logger.error("새 앱 소식을 보낼 채널을 읽지 못했습니다 [\(app.bundleID)]: \(error)")
+            await unclaim(appID: appID, on: request.db)
+            return
+        }
+        guard let channelID = settings.newAppChannelID else { return }
 
         let base = request.application.alleyConfig.publicBaseURL
         let owner = try? await User.find(app.$owner.id, on: request.db)
