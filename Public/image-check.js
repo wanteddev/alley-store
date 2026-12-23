@@ -182,8 +182,11 @@
             var mine = ++latest;
             var file = input.files[0];
             if (!file) {
+                // 고르기를 취소하면 빈 선택으로 change 가 오는 브라우저가 있다. 검사 중이던 앞의
+                // 처리는 번호가 밀려 물러나므로 여기서 표시를 걷지 않으면 "올리는 중" 이 남는다.
                 note.hidden = true;
                 if (button) button.disabled = false;
+                setBusy(false);
                 return;
             }
 
