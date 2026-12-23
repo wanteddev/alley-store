@@ -1,4 +1,5 @@
 import AlleyShared
+import AppKit
 import SwiftUI
 
 /// 설정 창. 앱 메뉴의 "설정…"(⌘,), 메뉴 막대 패널, 계정 메뉴에서 연다.
@@ -101,6 +102,25 @@ struct SettingsView: View {
             MenuBarPresence.isSettingsOpen = false
             MenuBarPresence.applyActivationPolicy(hasWindow: model.isWindowOpen)
             StoreWindow.open = nil
+        }
+        // 시스템 설정에서 로그인 항목을 승인하고 돌아오면 그때 켜진다. 앱이 승인을 기다릴 수는
+        // 없으니 돌아온 때 다시 읽는다.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginItemEnabled = MenuBarPresence.isLoginItemEnabled
+        }
+        // 설정 창에서 누른 로그인이 실패해도 이유를 보인다. 얼럿은 스토어 창에 있어서 그 창이
+        // 없으면 아무 말 없이 버튼만 돌아온다. 스토어 창이 있으면 그쪽이 띄운다. 둘이 함께 뜨지 않게 한다.
+        .alert(
+            "문제가 생겼습니다",
+            isPresented: .init(
+                get: { model.errorMessage != nil && !model.isWindowOpen },
+                set: { if !$0 { model.errorMessage = nil } }
+            ),
+            presenting: model.errorMessage
+        ) { _ in
+            Button("확인", role: .cancel) {}
+        } message: { message in
+            Text(message)
         }
     }
 
