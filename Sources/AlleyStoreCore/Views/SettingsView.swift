@@ -10,6 +10,7 @@ import SwiftUI
 /// 할 일이 없는 정보라 넣지 않는다.
 struct SettingsView: View {
     @Environment(StoreModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     /// 이 맥에만 둔다 (ADR-0073). 기본값은 `UpdatePreferences` 와 같아야 한다.
     @AppStorage(UpdatePreferences.appsKey) private var autoUpdatesApps = UpdatePreferences.defaultValue
@@ -94,10 +95,12 @@ struct SettingsView: View {
             loginItemEnabled = MenuBarPresence.isLoginItemEnabled
             MenuBarPresence.isSettingsOpen = true
             MenuBarPresence.applyActivationPolicy(hasWindow: model.isWindowOpen)
+            StoreWindow.open = openWindow
         }
         .onDisappear {
             MenuBarPresence.isSettingsOpen = false
             MenuBarPresence.applyActivationPolicy(hasWindow: model.isWindowOpen)
+            StoreWindow.open = nil
         }
     }
 

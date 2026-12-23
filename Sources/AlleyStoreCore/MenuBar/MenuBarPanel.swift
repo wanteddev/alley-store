@@ -5,6 +5,30 @@ import SwiftUI
 /// 스토어 창의 장면 ID. 메뉴 막대에서 창을 열 때 쓴다.
 let storeWindowID = "store"
 
+/// 떠 있는 스토어 창을 찾아 앞으로 가져온다. 메뉴 막대 패널과 알림·링크가 같은 길로 연다.
+@MainActor
+enum StoreWindow {
+    /// 스토어 창을 새로 여는 SwiftUI 동작. 앱 대리자는 SwiftUI 창을 직접 열 길이 없어서, 설정
+    /// 창이 떠 있는 동안 그 창이 넘겨 둔다 (`SettingsView`). 설정 창만 떠 있으면 재실행 이벤트로는
+    /// SwiftUI 가 스토어 창을 만들지 않는다. 보이는 창이 이미 있다고 보기 때문이다.
+    static var open: OpenWindowAction?
+
+    /// 떠 있는 스토어 창이 있으면 앞으로 가져오고 true.
+    ///
+    /// 설정 창도 떠 있을 수 있다. 장면 ID 로 시작하는 스토어 창만 찾는다. 최소화한 창도
+    /// 찾는다. 보이는 창만 찾으면 하나를 더 연다. ⌘H 로 숨긴 앱의 창은 보이지 않는 것으로
+    /// 나오므로 숨김부터 푼다.
+    static func bringToFront() -> Bool {
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        guard let window = NSApp.windows.first(where: {
+            ($0.isVisible || $0.isMiniaturized) && $0.identifier?.rawValue.hasPrefix(storeWindowID) == true
+        }) else { return false }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+}
+
 extension StoreModel {
     /// 업데이트가 있는 앱. 목록과 같은 기준이다 (`catalog`, `state(of:)`). 이름순.
     var menuBarUpdates: [AppDTO] {
@@ -145,16 +169,7 @@ struct MenuBarPanel: View {
         // 로그인 직후 창 없이 시작했어도 사람이 연 창은 닫지 않는다.
         MenuBarPresence.cancelFirstWindowSuppression()
         NSApp.activate()
-        // 설정 창도 떠 있을 수 있다. 장면 ID 로 시작하는 스토어 창만 찾는다.
-        // 최소화한 창도 찾는다. 보이는 창만 찾으면 하나를 더 연다.
-        if let window = NSApp.windows.first(where: {
-            ($0.isVisible || $0.isMiniaturized) && $0.identifier?.rawValue.hasPrefix(storeWindowID) == true
-        }) {
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            openWindow(id: storeWindowID)
-        }
+        if !StoreWindow.bringToFront() { openWindow(id: storeWindowID) }
     }
 }
 
