@@ -12,8 +12,13 @@ extension StoreModel {
     }
 
     /// 패널과 배지의 새 앱. 모르는 앱에 출시 7일 안의 앱을 더한다 (`NewAppsNotice.listed`).
+    ///
+    /// 7일은 마지막으로 확인한 때부터 잰다. 지금 시각은 지켜보는 값이 아니라서, 목록이 그대로면
+    /// 배지가 다시 셈하지 않아 7일이 지난 앱이 남는다. 확인 시각은 확인할 때마다 바뀐다.
     var menuBarNewApps: [AppDTO] {
-        NewAppsNotice.listed(apps: catalog, installed: installed, isSelf: isSelf, seen: seenApps, now: .now)
+        NewAppsNotice.listed(
+            apps: catalog, installed: installed, isSelf: isSelf, seen: seenApps, now: lastCheckedAt ?? .now
+        )
     }
 
     var menuBarBadge: MenuBarStatus.Badge {
@@ -208,6 +213,24 @@ private struct SignedInPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
+            // 창의 얼럿은 창이 없으면 안 보인다. 패널에서 누른 설치가 왜 실패했는지 여기서 말한다.
+            if let message = model.errorMessage {
+                Divider()
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(message)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("확인") { model.errorMessage = nil }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+            }
+
             Divider()
 
             HStack {
@@ -215,7 +238,10 @@ private struct SignedInPanel: View {
                     // 목록의 버튼을 차례로 누르는 것과 같다. 동시에 받으면 진행 표시가 뛰고 실패가 겹친다.
                     Button("모두 업데이트") {
                         Task {
-                            for app in updates { await model.install(app) }
+                            // 차례를 기다리는 사이 줄의 버튼이나 자동 업데이트가 먼저 받았을 수 있다.
+                            for app in updates where model.state(of: app) == .updateAvailable {
+                                await model.install(app)
+                            }
                         }
                     }
                     .disabled(!model.progress.isEmpty)
