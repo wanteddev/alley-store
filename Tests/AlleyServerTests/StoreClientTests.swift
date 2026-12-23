@@ -542,8 +542,8 @@ struct StoreUsageAPITests {
 
 @Suite("스토어 앱 사용 현황 경계")
 struct StoreUsageBoundaryTests {
-    private func usage(_ app: Application, days: Int) async throws -> StoreUsageDTO {
-        try await StoreUsageStats.usage(days: days, timeZone: .current, on: app.db)
+    private func usage(_ app: Application, days: Int, now: Date = Date()) async throws -> StoreUsageDTO {
+        try await StoreUsageStats.usage(days: days, now: now, timeZone: .current, on: app.db)
     }
 
     @Test("다시 로그인하면 로그아웃 기기에서 빠진다")
@@ -600,7 +600,9 @@ struct StoreUsageBoundaryTests {
         try await withMigratedApp { app in
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = .current
-            let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date())))
+            // 기록과 조회가 같은 시각을 본다. 자정 언저리에 돌아도 '내일'이 어긋나지 않는다.
+            let now = Date()
+            let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)))
                 .addingTimeInterval(60 * 60)
             let device = UUID()
             try await StoreClientRecorder.write(
@@ -618,7 +620,7 @@ struct StoreUsageBoundaryTests {
                 """
             ).run()
 
-            let today = try await usage(app, days: 1)
+            let today = try await usage(app, days: 1, now: now)
             #expect(today.devices == 0)
             #expect(today.last7Days.devices == 0)
             #expect(today.daily.map(\.foreground.devices) == [0])
