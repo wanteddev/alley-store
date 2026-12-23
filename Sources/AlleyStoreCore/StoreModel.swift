@@ -227,11 +227,12 @@ final class StoreModel {
         defer { isLoading = false }
 
         var probe = StoreClient(server: server)
+        let iconTicket = nextMenuBarIconTicket()
         do {
             let meta = try await probe.meta()
             // 백그라운드 확인이 로그인이 풀렸다고 알릴 때 쓴다 (ADR-0088).
             UpdatePreferences.rememberStoreName(meta.storeName)
-            Task { await syncMenuBarIcon(meta, server: server) }
+            Task { await syncMenuBarIcon(meta, server: server, ticket: iconTicket) }
             probe.token = credentials.token(for: server)
             client = probe
 
@@ -376,8 +377,11 @@ final class StoreModel {
             installed = scanned
             lastCheckedAt = .now
             // 관리자가 메뉴 막대 아이콘을 바꿨을 수 있다. 떠 있는 동안에도 다시 띄우지 않고 받는다.
+            let iconTicket = nextMenuBarIconTicket()
             Task { [client] in
-                if let meta = try? await client.meta() { await syncMenuBarIcon(meta, server: client.server) }
+                if let meta = try? await client.meta() {
+                    await syncMenuBarIcon(meta, server: client.server, ticket: iconTicket)
+                }
             }
             // 본 앱 기억이 아예 없으면 지금 목록을 기억해 둔다. 처음 받은 목록을 통째로 새 앱이라
             // 하면 거짓말이다 (`NewAppsNotice.plan`). 이미 있으면 여기서 더하지 않는다. 창이 없을
@@ -699,17 +703,31 @@ final class StoreModel {
     /// 받아 둔 것으로 시작한다. 로그인할 때 뜨면 네트워크보다 먼저 메뉴 막대에 그려진다.
     private(set) var menuBarIcon: NSImage? = MenuBarIcon.loadCached()
 
-    /// 몇 번째 맞추기인가. 붙을 때와 새로 고칠 때 따로 부르므로 받기가 겹칠 수 있다. 늦게 끝난
-    /// 옛 받기가 새 그림과 저장한 주소를 덮지 않게 마지막 것만 반영한다.
-    @ObservationIgnored private var menuBarIconSync = 0
+    /// 메타를 묻기 시작한 차례. 붙을 때와 새로 고칠 때 따로 물으므로 응답이 엇갈려 올 수 있다.
+    @ObservationIgnored private var menuBarIconTicket = 0
+    /// 반영한 메타 가운데 가장 늦게 물은 것의 차례. 이보다 먼저 물은 메타가 늦게 와도 따르지 않는다.
+    @ObservationIgnored private var menuBarIconNewest = 0
+    /// 가장 늦게 물은 메타가 말한 아이콘 주소. 받기가 끝났을 때 이 주소의 그림만 반영한다.
+    @ObservationIgnored private var menuBarIconTarget: String?
+
+    /// 메타를 묻기 **전에** 받는다. 응답이 온 순서가 아니라 물은 순서로 무엇이 최신인지 가른다.
+    func nextMenuBarIconTicket() -> Int {
+        menuBarIconTicket += 1
+        return menuBarIconTicket
+    }
 
     /// 메타가 말하는 메뉴 막대 아이콘에 맞춘다. 같은 주소면 다시 받지 않는다.
     ///
     /// **받지 못하면 지금 그림을 그대로 둔다.** 받아 둔 것이 없으면 기본 그림이다. 잠깐 끊긴
     /// 것 때문에 올린 아이콘이 기본으로 돌아갔다가 다시 바뀌면 사람은 무엇이 바뀌었나 찾는다.
-    func syncMenuBarIcon(_ meta: StoreMeta, server: URL) async {
-        menuBarIconSync += 1
-        let generation = menuBarIconSync
+    ///
+    /// 받기가 겹칠 수 있어서 **주소로** 반영할지 정한다. 늦게 끝난 옛 주소의 그림은 버리고, 지금
+    /// 원하는 주소의 그림이면 몇 번째 받기였든 쓴다. 같은 주소를 두 번 받다 뒤의 것이 실패해도
+    /// 앞의 성공이 남는다. 먼저 물은 메타가 늦게 오면 아예 따르지 않는다.
+    func syncMenuBarIcon(_ meta: StoreMeta, server: URL, ticket: Int) async {
+        guard ticket >= menuBarIconNewest else { return }
+        menuBarIconNewest = ticket
+        menuBarIconTarget = meta.menuBarIconURL
         let cachedURL = UserDefaults.standard.string(forKey: MenuBarIcon.cachedURLKey)
         switch MenuBarIcon.sync(
             iconURL: meta.menuBarIconURL, cachedURL: cachedURL, hasCachedImage: menuBarIcon != nil, server: server
@@ -726,7 +744,7 @@ final class StoreModel {
                 guard (response as? HTTPURLResponse)?.statusCode == 200,
                       let image = MenuBarIcon.templateImage(from: data)
                 else { throw URLError(.cannotDecodeContentData) }
-                guard generation == menuBarIconSync else { return }
+                guard meta.menuBarIconURL == menuBarIconTarget else { return }
                 menuBarIcon = image
                 MenuBarPresence.log.notice("메뉴 막대 아이콘을 받았습니다")
                 // 남기지 못해도 이번 실행은 받은 그림을 쓴다. 다음 실행에 다시 받는다.
