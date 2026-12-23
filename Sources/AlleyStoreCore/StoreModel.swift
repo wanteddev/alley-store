@@ -699,11 +699,17 @@ final class StoreModel {
     /// 받아 둔 것으로 시작한다. 로그인할 때 뜨면 네트워크보다 먼저 메뉴 막대에 그려진다.
     private(set) var menuBarIcon: NSImage? = MenuBarIcon.loadCached()
 
+    /// 몇 번째 맞추기인가. 붙을 때와 새로 고칠 때 따로 부르므로 받기가 겹칠 수 있다. 늦게 끝난
+    /// 옛 받기가 새 그림과 저장한 주소를 덮지 않게 마지막 것만 반영한다.
+    @ObservationIgnored private var menuBarIconSync = 0
+
     /// 메타가 말하는 메뉴 막대 아이콘에 맞춘다. 같은 주소면 다시 받지 않는다.
     ///
     /// **받지 못하면 지금 그림을 그대로 둔다.** 받아 둔 것이 없으면 기본 그림이다. 잠깐 끊긴
     /// 것 때문에 올린 아이콘이 기본으로 돌아갔다가 다시 바뀌면 사람은 무엇이 바뀌었나 찾는다.
     func syncMenuBarIcon(_ meta: StoreMeta, server: URL) async {
+        menuBarIconSync += 1
+        let generation = menuBarIconSync
         let cachedURL = UserDefaults.standard.string(forKey: MenuBarIcon.cachedURLKey)
         switch MenuBarIcon.sync(
             iconURL: meta.menuBarIconURL, cachedURL: cachedURL, hasCachedImage: menuBarIcon != nil, server: server
@@ -720,6 +726,7 @@ final class StoreModel {
                 guard (response as? HTTPURLResponse)?.statusCode == 200,
                       let image = MenuBarIcon.templateImage(from: data)
                 else { throw URLError(.cannotDecodeContentData) }
+                guard generation == menuBarIconSync else { return }
                 menuBarIcon = image
                 MenuBarPresence.log.notice("메뉴 막대 아이콘을 받았습니다")
                 // 남기지 못해도 이번 실행은 받은 그림을 쓴다. 다음 실행에 다시 받는다.
