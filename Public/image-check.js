@@ -163,13 +163,18 @@
         // 뒤로 가기로 돌아오면 브라우저가 떠날 때의 화면을 그대로 꺼내 준다(bfcache).
         // 그대로 두면 끝난 업로드가 영영 돌아가는 것처럼 보이고, 같은 파일을 다시
         // 골라도 값이 같아 change 가 오지 않는다.
+        // 미리보기를 걷고 원래 그림으로 되돌린다. 올라가지 않은 그림이 저장된 것처럼 남지 않게.
+        function restoreOriginal() {
+            var current = well && well.querySelector("img");
+            if (original && current && current !== original) current.replaceWith(original);
+        }
+
         window.addEventListener("pageshow", function (event) {
             if (!event.persisted) return;
             submitting = false;
             setBusy(false);
             input.value = "";
-            var current = well && well.querySelector("img");
-            if (original && current && current !== original) current.replaceWith(original);
+            restoreOriginal();
         });
 
         // 고를 때마다 번호를 매긴다. 검사나 미리보기를 기다리는 사이 다른 파일을 고르면 새
@@ -187,6 +192,7 @@
                 note.hidden = true;
                 if (button) button.disabled = false;
                 setBusy(false);
+                restoreOriginal();
                 return;
             }
 
@@ -210,6 +216,7 @@
 
             if (message) {
                 setBusy(false);
+                restoreOriginal();
                 // 같은 파일을 고쳐서 다시 고르면 값이 같아 change 가 안 온다.
                 input.value = "";
                 return;
