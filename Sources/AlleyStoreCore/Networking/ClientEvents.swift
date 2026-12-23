@@ -62,8 +62,16 @@ actor ClientEvents {
         scheduled = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            await self?.flush()
+            await self?.fire()
         }
+    }
+
+    /// 타이머가 깨어났다. **보내기 전에 `scheduled` 부터 비운다.** 그대로 두면 `flush()`
+    /// 가 지금 도는 이 타이머 Task 를 취소하고, 취소된 Task 안의 요청은 네트워크에
+    /// 닿기 전에 끝나 그 묶음이 버려진다. 보내는 중에 `send(now:)` 가 와도 마찬가지다.
+    private func fire() async {
+        scheduled = nil
+        await flush()
     }
 
     private func append(_ events: [ClientEventDTO]) {

@@ -91,7 +91,12 @@ struct ClientEventsTests {
     /// 보낸 묶음을 모은다.
     private actor Sent {
         var batches: [[ClientEventDTO]] = []
-        func add(_ batch: [ClientEventDTO]) { batches.append(batch) }
+        /// 보낼 때 그 Task 가 취소돼 있었는가. 취소된 Task 의 요청은 네트워크에 닿지 않는다.
+        var cancelled: [Bool] = []
+        func add(_ batch: [ClientEventDTO], cancelled isCancelled: Bool = false) {
+            batches.append(batch)
+            cancelled.append(isCancelled)
+        }
     }
 
     @Test("send(now:) 는 쌓인 것과 함께 보내고 끝날 때까지 기다린다")
@@ -105,7 +110,9 @@ struct ClientEventsTests {
     @Test("record 는 잠깐 모았다가 한 번에 보낸다")
     func batchesRecords() async throws {
         let sent = Sent()
-        let events = ClientEvents(delay: .milliseconds(100)) { await sent.add($0) }
+        let events = ClientEvents(delay: .milliseconds(100)) { batch in
+            await sent.add(batch, cancelled: Task.isCancelled)
+        }
         let app = UUID()
         events.record(.appViewed(app))
         events.record(.signedIn)
@@ -113,6 +120,8 @@ struct ClientEventsTests {
         let batches = await sent.batches
         #expect(batches.count == 1)
         #expect(Set(batches.first?.map(\.kind) ?? []) == [.appViewed, .signedIn])
+        // 타이머가 보내는 묶음은 취소되지 않은 채로 나가야 한다.
+        #expect(await sent.cancelled == [false])
     }
 
     @Test("서버 상한을 넘으면 나눠 보낸다")
