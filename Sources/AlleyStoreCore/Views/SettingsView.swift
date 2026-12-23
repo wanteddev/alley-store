@@ -156,12 +156,9 @@ private struct AccountRow: View {
                 Spacer()
                 Button("로그인") {
                     Task {
-                        // 실패 이유는 이 창이 띄운다. 모델에 남겨 두면 스토어 창도 같은 얼럿을 띄운다.
-                        model.errorMessage = nil
-                        await model.signIn()
-                        if let message = model.errorMessage {
-                            signInError = message
-                            model.errorMessage = nil
+                        // 로그인 실패는 이 창이 띄운다. 모델에 남기면 스토어 창도 같은 얼럿을 띄운다.
+                        if let error = await model.signIn(reportsFailure: false) {
+                            signInError = error.localizedDescription
                         }
                     }
                 }

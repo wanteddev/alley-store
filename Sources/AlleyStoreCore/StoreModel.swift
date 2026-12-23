@@ -248,8 +248,14 @@ final class StoreModel {
 
     // MARK: - 로그인
 
-    func signIn() async {
-        guard let client, case .signedOut(let meta) = phase else { return }
+    /// 브라우저로 로그인한다.
+    ///
+    /// `reportsFailure` 가 false 면 로그인 실패를 알리지 않고 돌려준다. 설정 창처럼
+    /// 실패를 제 자리에서 보이는 곳이 쓴다. 로그인한 뒤 목록을 읽거나 자동 업데이트하다
+    /// 난 실패는 로그인 실패가 아니므로 그대로 모델에 남는다.
+    @discardableResult
+    func signIn(reportsFailure: Bool = true) async -> (any Error)? {
+        guard let client, case .signedOut(let meta) = phase else { return nil }
 
         isWaitingForBrowser = true
         defer { isWaitingForBrowser = WebSignIn.shared.isWaiting }
@@ -263,15 +269,24 @@ final class StoreModel {
             credentials.setToken(exchanged.token, for: client.server)
             self.client?.token = exchanged.token
             ClientEvents.shared.record(.signedIn)
-
             phase = .ready(meta, exchanged.user)
-            await refresh()
-            await didBecomeReady()
         } catch WebSignIn.SignInError.cancelled {
             // 사용자가 창을 닫은 것뿐이다. 오류로 띄우지 않는다.
+            return nil
         } catch {
-            report(error)
+            // 거둔 요청은 실패가 아니다. `report` 와 같은 기준으로 거른다.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return nil }
+            if reportsFailure {
+                report(error)
+            } else if Self.isConnectionFailure(error) {
+                // 실패는 부른 쪽이 보이지만, 끊김 배너와 재시도는 다른 경로와 같이 건다.
+                markConnectionLost()
+            }
+            return error
         }
+        await refresh()
+        await didBecomeReady()
+        return nil
     }
 
     /// 브라우저에서 하던 로그인을 그만둔다.
